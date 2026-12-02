@@ -25,15 +25,219 @@
     </div>
   </nav>
 
-  <main class="inicio">
-    <header class="inicio-head">
-      <div>
-        <h1>Procesamiento</h1>
-        <p>Esta página se conecta con el motor local para procesar el estudio en este equipo.</p>
+  <main class="proc">
+
+    <!-- ===== Estado del motor ===== -->
+    <section class="hoja proc-motor" aria-labelledby="h-motor">
+      <div class="hoja-head">
+        <h2 id="h-motor">Motor local</h2>
+        <span class="sello" id="motor-sello" data-estado="apagado">Buscando…</span>
       </div>
-    </header>
+      <div class="hoja-body">
+        <div id="motor-ok" hidden>
+          <ul class="herramientas" id="motor-tools"></ul>
+          <p class="hint">Los datos se procesan en este equipo (<code id="motor-url"></code>) y no salen de él.</p>
+        </div>
+        <div id="motor-off" hidden>
+          <p>El motor no responde en <code id="motor-url-off"></code>. Para iniciarlo:</p>
+          <ol class="pasos-iniciar">
+            <li>En Windows, abre la carpeta <code>engine</code> del repositorio y haz doble clic en
+              <strong>start.bat</strong>. <span class="hint">O en la terminal de Ubuntu:</span>
+              <code>cd fmri-copilot/engine &amp;&amp; ./start.sh</code></li>
+            <li>Deja esa ventana abierta mientras procesas.</li>
+            <li>Si el navegador pregunta si esta página puede conectarse a dispositivos de la red local, responde
+              <strong>Permitir</strong>: así habla con el motor de este equipo.</li>
+          </ol>
+          <div class="fila-acciones">
+            <button type="button" class="btn-secondary" id="motor-retry">
+              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg> Reintentar</button>
+            <a class="btn-ghost" href="guias.html#procesamiento-auto">Guía del procesamiento automático</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="proc-grid">
+      <div class="proc-main">
+
+        <!-- ===== 1. Datos ===== -->
+        <section class="hoja" aria-labelledby="h-datos" id="sec-datos">
+          <div class="hoja-head">
+            <h2 id="h-datos">Datos del estudio</h2>
+            <span class="panel-summary" id="estudio-id"></span>
+          </div>
+          <div class="hoja-body stack">
+            <div class="field">
+              <label class="field-label" for="estudio-etiqueta">Etiqueta del estudio</label>
+              <input type="text" id="estudio-etiqueta" maxlength="60" placeholder="p. ej. 2026-12-01 caso 3"
+                aria-describedby="etiqueta-hint">
+              <p class="field-hint" id="etiqueta-hint">Usa un código, no el nombre del paciente: la etiqueta queda en
+                el registro del motor.</p>
+            </div>
+
+            <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-describedby="dz-hint">
+              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#upload"/></svg>
+              <strong>Arrastra aquí la carpeta del estudio</strong>
+              <span id="dz-hint">DICOM exportados de syngo.via, o NIfTI: la BOLD preprocesada
+                (<code>space-MNI152NLin6Asym_res-2_desc-preproc_bold</code>) con sus confounds.</span>
+              <span class="fila-acciones">
+                <button type="button" class="btn-secondary" id="btn-carpeta">
+                  <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg> Elegir carpeta</button>
+                <button type="button" class="btn-ghost" id="btn-archivos">Elegir archivos</button>
+              </span>
+              <input type="file" id="input-carpeta" webkitdirectory multiple hidden>
+              <input type="file" id="input-archivos" multiple hidden>
+            </div>
+
+            <details class="sub-panel">
+              <summary>O usar una carpeta que ya está en el equipo (sin copiarla)</summary>
+              <div class="fila-campo">
+                <input type="text" id="ruta-local" placeholder="C:\Users\…\estudios\fmri\caso3  o  /home/…/caso3"
+                  aria-label="Ruta de la carpeta en el equipo">
+                <button type="button" class="btn-secondary" id="btn-ruta">Usar carpeta</button>
+              </div>
+            </details>
+
+            <div class="progreso-subida" id="subida" hidden>
+              <div class="barra"><span id="subida-barra"></span></div>
+              <span class="hint" id="subida-texto"></span>
+            </div>
+
+            <ul class="fuentes" id="fuentes"></ul>
+          </div>
+        </section>
+
+        <!-- ===== 2. Series ===== -->
+        <section class="hoja" aria-labelledby="h-series" id="sec-series" hidden>
+          <div class="hoja-head">
+            <h2 id="h-series">Series detectadas</h2>
+            <span class="panel-summary" id="series-resumen"></span>
+          </div>
+          <div class="hoja-body stack">
+            <div class="tabla-wrap">
+              <table class="tabla-series">
+                <thead>
+                  <tr>
+                    <th scope="col"><span class="visually-hidden">Incluir</span></th>
+                    <th scope="col">Serie</th>
+                    <th scope="col">Tipo</th>
+                    <th scope="col" class="num">Vol.</th>
+                    <th scope="col" class="num">TR</th>
+                    <th scope="col">Tarea</th>
+                    <th scope="col">Diseño</th>
+                    <th scope="col">Confounds</th>
+                  </tr>
+                </thead>
+                <tbody id="series-body"></tbody>
+              </table>
+            </div>
+            <div class="field" id="anat-field" hidden>
+              <label class="field-label" for="anat-select">Anatómica T1 (modo completo)</label>
+              <select id="anat-select"></select>
+            </div>
+            <p class="hint" id="series-otras"></p>
+          </div>
+        </section>
+
+        <!-- ===== 3. Procesar ===== -->
+        <section class="hoja" aria-labelledby="h-procesar" id="sec-procesar" hidden>
+          <div class="hoja-head">
+            <h2 id="h-procesar">Procesar</h2>
+          </div>
+          <div class="hoja-body stack">
+            <div class="opciones-modo" role="radiogroup" aria-labelledby="lbl-modo">
+              <span class="field-label" id="lbl-modo">Modo</span>
+              <label class="opcion">
+                <input type="radio" name="modo" value="rapido" checked>
+                <span><strong>Rápido</strong> — BOLD ya preprocesada + confounds → FEAT. Con BOLD sin preprocesar
+                  (DICOM o NIfTI crudo) corre la validación en caliente: FEAT directo, sin confounds.</span>
+              </label>
+              <label class="opcion">
+                <input type="radio" name="modo" value="completo">
+                <span><strong>Completo</strong> — DICOM o NIfTI → BIDS → fMRIPrep (paso 8A) → confounds → FEAT.
+                  Tarda de 1 a 2 horas.</span>
+              </label>
+            </div>
+
+            <div class="segmented">
+              <span class="language-label" id="lbl-lesion">Paciente</span>
+              <div class="segmented-options" role="group" aria-labelledby="lbl-lesion">
+                <button type="button" class="seg-btn active" data-lesion="no" aria-pressed="true">Sin lesión</button>
+                <button type="button" class="seg-btn" data-lesion="si" aria-pressed="false">Con lesión</button>
+              </div>
+            </div>
+            <div class="aviso" data-tipo="espera" id="aviso-lesion" hidden>
+              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#alert"/></svg>
+              <span>Con lesión hay que segmentarla y hacer el registro ANTs a mano (guía de procesamiento, pasos 5–7)
+                y correr fMRIPrep 8B. El modo completo automático no aplica: usa el modo rápido con la BOLD que
+                sale de ese fMRIPrep.</span>
+            </div>
+
+            <p class="field-error" id="procesar-error" role="alert"></p>
+            <div class="fila-acciones">
+              <button type="button" class="btn-primary btn-lg" id="btn-procesar" disabled>
+                <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#play"/></svg> Procesar</button>
+              <button type="button" class="btn-danger" id="btn-cancelar" hidden>Cancelar</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== 4. Progreso ===== -->
+        <section class="hoja" aria-labelledby="h-progreso" id="sec-progreso" hidden>
+          <div class="hoja-head">
+            <h2 id="h-progreso">Progreso</h2>
+            <span class="sello" id="estado-sello" data-estado="apagado">—</span>
+          </div>
+          <div class="hoja-body stack">
+            <ol class="pasos" id="pasos" aria-live="polite"></ol>
+            <p class="hint" id="tiempo-total"></p>
+            <details class="sub-panel" id="registro-panel">
+              <summary>Registro de comandos</summary>
+              <pre class="registro" id="registro" tabindex="0"></pre>
+            </details>
+          </div>
+        </section>
+
+        <!-- ===== 5. Resultados ===== -->
+        <section class="hoja" aria-labelledby="h-resultados" id="sec-resultados" hidden>
+          <div class="hoja-head">
+            <h2 id="h-resultados">Resultados</h2>
+          </div>
+          <div class="hoja-body stack" id="resultados"></div>
+        </section>
+      </div>
+
+      <!-- ===== Estudios en el motor ===== -->
+      <aside class="hoja proc-lista" aria-labelledby="h-estudios">
+        <div class="hoja-head">
+          <h2 id="h-estudios">Estudios en este equipo</h2>
+          <button type="button" class="btn-mini" id="btn-refrescar" aria-label="Actualizar la lista">
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg></button>
+        </div>
+        <div class="hoja-body">
+          <button type="button" class="btn-secondary btn-nuevo" id="btn-nuevo">
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"/></svg> Nuevo estudio</button>
+          <ul class="lista-estudios" id="lista-estudios"></ul>
+        </div>
+      </aside>
+    </div>
   </main>
 
+  <dialog class="dialogo" id="dlg-borrar" aria-labelledby="dlg-borrar-t">
+    <h2 id="dlg-borrar-t">¿Borrar el estudio?</h2>
+    <p id="dlg-borrar-texto"></p>
+    <p class="hint">No se puede deshacer. Las carpetas que usaste "sin copiar" no se tocan.</p>
+    <div class="fila-acciones">
+      <button type="button" class="btn-danger" id="dlg-borrar-si">
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#trash"/></svg> Borrar</button>
+      <button type="button" class="btn-secondary" id="dlg-borrar-no" autofocus>Cancelar</button>
+    </div>
+  </dialog>
+
+  <script src="js/ui.js"></script>
+  <script src="js/fsf.js"></script>
+  <script src="vendor/niivue/niivue.umd.js" defer></script>
+  <script src="js/procesamiento.js"></script>
 </body>
 
 </html>
