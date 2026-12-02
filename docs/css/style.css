@@ -62,6 +62,7 @@
   /* Reglas del formulario */
   --rule: #213a36;
   --rule-strong: #2f504b;
+  --rule-control: #56807a;   /* contorno de controles: ≥ 3:1 sobre las hojas */
 
   /* Texto (nunca blanco puro) */
   --ink: #dbe7e3;
@@ -352,7 +353,7 @@ kbd {
 
 .btn-secondary {
   background: var(--sheet-2);
-  border-color: var(--rule-strong);
+  border-color: var(--rule-control);
   color: var(--ink);
 }
 
@@ -465,7 +466,7 @@ kbd {
 
 .language-selector .language-btn,
 .handedness-selector .handedness-btn {
-  border: 1px solid var(--rule-strong);
+  border: 1px solid var(--rule-control);
   border-radius: var(--r-2);
 }
 
@@ -491,7 +492,8 @@ kbd {
 
 .seg-btn:focus-visible,
 .language-btn:focus-visible,
-.handedness-btn:focus-visible {
+.handedness-btn:focus-visible,
+.hand-btn:focus-visible {
   box-shadow: inset 0 0 0 2px var(--accent);
   border-radius: 0;
 }
@@ -545,7 +547,7 @@ textarea,
 .input {
   min-height: 2.5rem;
   padding: 0 var(--sp-3);
-  border: 1px solid var(--rule-strong);
+  border: 1px solid var(--rule-control);
   border-radius: var(--r-2);
   background: var(--sheet-inset);
   color: var(--ink-strong);
@@ -1797,7 +1799,7 @@ input[type="radio"] {
 /* Mano en la tarea motora */
 .hand-toggle {
   display: inline-flex;
-  border: 1px solid var(--rule-strong);
+  border: 1px solid var(--rule-control);
   border-radius: var(--r-1);
   overflow: hidden;
 }
@@ -1834,7 +1836,7 @@ input[type="radio"] {
   gap: var(--sp-1);
   min-height: 1.6rem;
   padding: 0 var(--sp-2);
-  border: 1px solid var(--rule-strong);
+  border: 1px solid var(--rule-control);
   border-radius: var(--r-1);
   background: transparent;
   color: var(--ink-faint);
@@ -1894,7 +1896,7 @@ input[type="radio"] {
   gap: var(--sp-1);
   min-height: 2.25rem;
   padding: 0 var(--sp-3);
-  border: 1px solid var(--rule-strong);
+  border: 1px solid var(--rule-control);
   border-radius: var(--r-2);
   background: var(--sheet-2);
   color: var(--ink);

@@ -152,6 +152,10 @@
 
     async function cargarGuia(id, ancla) {
       const guia = guias.find(g => g.id === id) || guias[0];
+      if (!guia) {
+        mostrarError('No hay guías en <code>guias/guias.json</code>.');
+        return;
+      }
 
       if (guiaActual !== guia.id) {
         const main = document.getElementById('contenido');
@@ -232,7 +236,38 @@
         });
       }, { rootMargin: '0px 0px -70% 0px' });
       document.querySelectorAll('#contenido h2, #contenido h3').forEach(h => observador.observe(h));
+      // Al cargar (o al volver hacia arriba) se marca la última sección que ya pasó por la parte superior.
+      marcarSeccionVisible(enlaces);
     }
+
+    function marcarSeccionVisible(enlaces) {
+      let actual = null;
+      document.querySelectorAll('#contenido h2, #contenido h3').forEach(h => {
+        if (h.getBoundingClientRect().top < window.innerHeight * 0.3) actual = h;
+      });
+      enlaces.forEach(a => a.classList.remove('actual'));
+      const a = actual ? enlaces.get(actual.id) : enlaces.values().next().value;
+      if (a) a.classList.add('actual');
+    }
+
+    let pendienteScroll = null;
+    window.addEventListener('scroll', () => {
+      if (pendienteScroll) return;
+      pendienteScroll = requestAnimationFrame(() => {
+        pendienteScroll = null;
+        const enlaces = new Map();
+        document.querySelectorAll('#indice a').forEach(a => enlaces.set('sec-' + a.getAttribute('href').split('/')[1], a));
+        marcarSeccionVisible(enlaces);
+      });
+    }, { passive: true });
+
+    // Volver a pulsar el mismo enlace del índice no cambia el hash: se hace el scroll a mano.
+    document.getElementById('indice').addEventListener('click', (e) => {
+      const a = e.target.closest('a');
+      if (!a || a.getAttribute('href') !== location.hash) return;
+      const destino = document.getElementById('sec-' + a.getAttribute('href').split('/')[1]);
+      if (destino) { e.preventDefault(); destino.scrollIntoView(); }
+    });
 
     iniciar();
   </script>
