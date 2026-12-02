@@ -104,3 +104,17 @@ test("rutas reales del motor reemplazan el marcador", () => {
 test("nunca agrega campos que la plantilla no tenga", () => {
   assert.throws(() => Fsf.setField(tpl("100x20.fsf"), "fmri(inventado)", "1"));
 });
+
+test("valores no numéricos o enormes → error", () => {
+  for (const nb of [NaN, "abc", -4, 1e12]) {
+    assert.equal(Fsf.computeDesign({ taskId: "lh", numBlocks: nb, blockSeconds: 20, tr: 2 }).ok, false, String(nb));
+  }
+  assert.equal(Fsf.computeDesign({ taskId: "lh", numBlocks: 10, blockSeconds: 20, tr: 0.001 }).ok, false);
+});
+
+test("rutas con caracteres de Tcl se rechazan", () => {
+  const d = Fsf.computeDesign({ taskId: "lh", numBlocks: 10, blockSeconds: 20, tr: 2 });
+  for (const bad of ["/x/$HOME/b", "/x/[exec rm]/b", 'a"b', "a\\b"]) {
+    assert.throws(() => Fsf.buildFsf(tpl("100x20.fsf"), d, { featFiles: bad }), /no acepta/);
+  }
+});

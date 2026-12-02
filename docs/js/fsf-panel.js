@@ -32,6 +32,8 @@
           <button type="button" class="seg-btn" data-hand="izq" aria-pressed="false">Izquierda</button>
         </div>
       </div>
+      <p class="hint">Volúmenes a descartar: déjalo en 0 salvo que el 4D conserve los volúmenes iniciales de
+        estabilización (con la BOLD de fMRIPrep, 0).</p>
       <dl class="fsf-resumen" id="fsf-resumen"></dl>
       <div id="fsf-msgs"></div>
       <button type="button" class="btn-primary" id="fsf-download" disabled>

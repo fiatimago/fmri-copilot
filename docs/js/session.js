@@ -444,7 +444,7 @@ function updateClock() {
   const hasVideo = !!currentVideoPath && restScreen.hidden;
   const cur = hasVideo ? player.currentTime : NaN;
   const dur = hasVideo && Number.isFinite(player.duration) ? player.duration : NaN;
-  nowClock.innerHTML = `${UI.clock(cur)}<small>de ${UI.clock(dur)}</small>`;
+  nowClock.innerHTML = `${UI.clock(cur)} <small>de ${UI.clock(dur)}</small>`;
 }
 
 player.addEventListener("timeupdate", updateClock);
@@ -827,7 +827,17 @@ function renderSequence() {
 
     li.querySelector(".btn-move-up").addEventListener("click", () => moveInstance(inst.id, -1));
     li.querySelector(".btn-move-down").addEventListener("click", () => moveInstance(inst.id, 1));
-    li.querySelector(".btn-remove").addEventListener("click", () => removeInstance(inst.id));
+    li.querySelector(".btn-remove").addEventListener("click", (e) => {
+      const viaKeyboard = e.detail === 0;
+      const neighbour = sequence[index + 1] || sequence[index - 1];
+      removeInstance(inst.id);
+      // Con teclado, el foco pasa al "Quitar" de la fila vecina (o al primer botón de agregar):
+      // nunca queda en la página, donde el siguiente Espacio arrancaría la tarea.
+      if (viaKeyboard) {
+        const next = neighbour && sequenceList.querySelector(`[data-focus-key="${neighbour.id}:remove"]:not(:disabled)`);
+        (next || addTaskButtons.querySelector("button:not(:disabled)") || btnDownloadReport).focus();
+      }
+    });
     li.querySelectorAll(".hand-btn").forEach((b) =>
       b.addEventListener("click", () => setInstanceHand(inst.id, b.dataset.hand))
     );
@@ -1199,7 +1209,7 @@ document.addEventListener("keydown", (event) => {
 
 // Enter en una pantalla negra pulsa su botón ("Continuar a la tarea" o "Siguiente tarea").
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" || restScreen.hidden || focusIsOnControl()) return;
+  if (event.key !== "Enter" || event.repeat || restScreen.hidden || focusIsOnControl()) return;
   const target = !btnStartTask.hidden ? btnStartTask : !btnContinueNext.hidden ? btnContinueNext : null;
   if (!target) return;
   event.preventDefault();

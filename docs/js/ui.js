@@ -26,13 +26,6 @@
     });
   }
 
-  // Un clic con el ratón deja el foco en el botón; se quita para que la barra
-  // espaciadora siga controlando la reproducción. Con teclado (detail === 0)
-  // el foco se queda donde está.
-  function releaseMouseFocus(event, el) {
-    if (event && event.detail > 0 && el) el.blur();
-  }
-
   // Avisos breves abajo a la derecha. action: { label, onClick }
   let host = null;
   function toast(message, { action = null, timeout = 7000 } = {}) {
@@ -94,5 +87,5 @@
     return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
   }
 
-  window.UI = { icon, setSello, setPressed, releaseMouseFocus, toast, captureFocus, restoreFocus, clock };
+  window.UI = { icon, setSello, setPressed, toast, captureFocus, restoreFocus, clock };
 })();

@@ -363,9 +363,10 @@ repeatModeRandomCheckbox.addEventListener("change", recomputePreview);
 // falta repetir imágenes, habilitando o no el selector loop/random.
 function recomputePreview() {
   const task = allTasks.find((t) => t.id === taskSelect.value);
-  const numBlocks = parseInt(numBlocksInput.value, 10) || 0;
-  const blockDuration = parseFloat(blockDurationInput.value) || 0;
-  const stimuliPerBlock = parseInt(stimuliPerBlockInput.value, 10) || 1;
+  // Number() igual que la validación: "1e1" se lee como 10 en todas partes.
+  const numBlocks = Number(numBlocksInput.value) || 0;
+  const blockDuration = Number(blockDurationInput.value) || 0;
+  const stimuliPerBlock = Number(stimuliPerBlockInput.value) || 1;
 
   const stimulusSeconds = blockDuration / stimuliPerBlock;
   const totalSeconds = numBlocks * blockDuration;
@@ -445,9 +446,9 @@ btnAddInstance.addEventListener("click", () => {
   const task = allTasks.find((t) => t.id === taskSelect.value);
   if (!task || builderErrors().length > 0) return;
 
-  const numBlocks = parseInt(numBlocksInput.value, 10);
-  const blockDuration = parseFloat(blockDurationInput.value);
-  const stimuliPerBlock = parseInt(stimuliPerBlockInput.value, 10);
+  const numBlocks = Number(numBlocksInput.value);
+  const blockDuration = Number(blockDurationInput.value);
+  const stimuliPerBlock = Number(stimuliPerBlockInput.value);
   const repeatMode = getSelectedRepeatMode();
 
   const instance = {
@@ -582,7 +583,17 @@ function renderSequenceItem(instance) {
 
   li.querySelector(".btn-move-up").addEventListener("click", (e) => moveInstance(li, -1, e.currentTarget));
   li.querySelector(".btn-move-down").addEventListener("click", (e) => moveInstance(li, 1, e.currentTarget));
-  li.querySelector(".task-action-btn").addEventListener("click", () => removeInstance(instance.instanceId));
+  li.querySelector(".task-action-btn").addEventListener("click", (e) => {
+    const viaKeyboard = e.detail === 0;
+    const neighbour = li.nextElementSibling || li.previousElementSibling;
+    removeInstance(instance.instanceId);
+    // Con teclado, el foco pasa al "Quitar" de la fila vecina (o a "Agregar"): nunca queda
+    // en la página, donde el siguiente Espacio arrancaría la tarea.
+    if (viaKeyboard) {
+      const next = neighbour && neighbour.isConnected ? neighbour.querySelector(".task-action-btn:not(:disabled)") : null;
+      (next || btnAddInstance).focus();
+    }
+  });
 
   sequenceList.appendChild(li);
 }
@@ -1021,7 +1032,7 @@ function updateClock() {
       dur = instance.schedule.totalTaskMs / 1000;
     }
   }
-  const text = `${UI.clock(cur)}<small>de ${UI.clock(dur)}</small>`;
+  const text = `${UI.clock(cur)} <small>de ${UI.clock(dur)}</small>`;
   if (text !== lastClockText) {
     nowClock.innerHTML = text;
     lastClockText = text;
@@ -1334,7 +1345,7 @@ document.addEventListener("keydown", (event) => {
 
 // Enter en una pantalla negra pulsa su botón ("Continuar a la tarea" o "Siguiente tarea").
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" || restScreen.hidden || focusIsOnControl()) return;
+  if (event.key !== "Enter" || event.repeat || restScreen.hidden || focusIsOnControl()) return;
   const target = !btnStartTask.hidden ? btnStartTask : !btnContinueNext.hidden ? btnContinueNext : null;
   if (!target) return;
   event.preventDefault();

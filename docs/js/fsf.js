@@ -27,6 +27,10 @@
   };
 
   const FEAT_FILES_MARKER = "RUTA_AL_BOLD_4D";
+  const MAX_NPTS = 2000;
+  const MAX_BLOCKS = 200;
+  // FEAT lee el .fsf como Tcl: dentro de "..." se sustituyen $, [, ] y \.
+  const TCL_UNSAFE = /["$[\]\\{}\n\r]/;
 
   function taskCode(taskId, hand) {
     const c = TASK_CODES[taskId];
@@ -81,6 +85,7 @@
     const ndelete = opts.ndelete == null || opts.ndelete === "" ? 0 : Number(opts.ndelete);
 
     if (!isInt(numBlocks) || numBlocks < 2) errors.push("El número de bloques debe ser un entero ≥ 2.");
+    else if (numBlocks > MAX_BLOCKS) errors.push(`Más de ${MAX_BLOCKS} bloques no es un diseño realista.`);
     else if (numBlocks % 2 !== 0) errors.push("El número de bloques debe ser par (pares reposo/activación).");
     if (!(blockSeconds > 0)) errors.push("La duración de bloque debe ser mayor que 0.");
     if (!(tr > 0)) errors.push("El TR debe ser mayor que 0.");
@@ -101,6 +106,10 @@
       const raw = (numBlocks * blockSeconds) / tr;
       if (!isInt(raw)) errors.push(`n_bloques × duración / TR = ${round(raw)} no es un número entero de volúmenes.`);
       else npts = Math.round(raw) + (isInt(ndelete) && ndelete > 0 ? ndelete : 0);
+      if (npts != null && npts > MAX_NPTS) {
+        errors.push(`${npts} volúmenes supera el máximo razonable (${MAX_NPTS}). Revisa bloques, duración y TR.`);
+        npts = null;
+      }
     }
 
     const template = blockSeconds > 0 ? pickTemplate(blockSeconds) : null;
@@ -158,7 +167,9 @@
   }
 
   function quote(s) {
-    return '"' + String(s).replace(/"/g, "") + '"';
+    const str = String(s);
+    if (TCL_UNSAFE.test(str)) throw new Error(`La ruta «${str}» tiene caracteres que FEAT no acepta ($ [ ] \\ { } " o saltos de línea).`);
+    return '"' + str + '"';
   }
 
   // Compara dos .fsf línea a línea y devuelve los campos `set` que difieren.
@@ -186,6 +197,7 @@
 
   return {
     TEMPLATES,
+    MAX_NPTS,
     TASK_CODES,
     FEAT_FILES_MARKER,
     taskCode,
