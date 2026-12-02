@@ -9,5 +9,5 @@ if "%WSLHERE%"=="" (
   pause
   exit /b 1
 )
-wsl -e bash -lc "cd '%WSLHERE%' && ./start.sh"
+wsl -e bash -lc "cd '%WSLHERE%' && bash ./start.sh"
 pause
