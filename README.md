@@ -35,8 +35,9 @@ Publicada en: **https://fiatimago.github.io/fmri-copilot/**
 ## Características
 
 ### Diseño
-- **Tema oscuro** pensado para la sala de control con poca luz, con el verde institucional como acento. Tipografía Atkinson Hyperlegible Next y Mono (autoalojada).
-- **Franja de estado** en las consolas: un sello dice si la tarea está *lista*, *en curso*, *pausada*, *en espera* (pantalla negra) o *completa*; al lado, el reloj del video o del paradigma y lo que ve el paciente.
+- **Tema oscuro** pensado para la sala de control con poca luz, con la paleta institucional: fondo petróleo (#023739), texto marfil y oro para lo que está sonando ahora. Cada modo tiene su color en la navegación (Sesión oro, Investigación lavanda, Procesamiento cielo, Guías lima). Botones redondeados y tipografía Atkinson Hyperlegible Next y Mono (autoalojada).
+- **Consolas en tres columnas:** a la izquierda la secuencia como un recorrido (la tarea actual se enciende en oro, las completadas en verde); al centro el estado, el reloj grande, lo que ve el paciente y los controles; a la derecha los parámetros y el guion (en Investigación: configurar tarea, diseño FEAT y parámetros).
+- **Estado de la tarea:** una etiqueta dice si está *lista*, *en curso*, *pausada*, *en espera* (pantalla negra) o *completa*.
 - Navegación por teclado y foco visible. Todo funciona sin conexión: no hay CDNs.
 
 ### Sesión clínica e Investigación

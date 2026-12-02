@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 
-<body>
+<body data-modo="proc">
 
   <nav class="navbar" aria-label="Principal">
     <div class="nav-left">
@@ -27,37 +27,53 @@
 
   <main class="proc">
 
-    <!-- ===== Estado del motor ===== -->
-    <section class="hoja proc-motor" aria-labelledby="h-motor">
-      <div class="hoja-head">
-        <h2 id="h-motor">Motor local</h2>
-        <span class="sello" id="motor-sello" data-estado="apagado">Buscando…</span>
-      </div>
-      <div class="hoja-body">
-        <div id="motor-ok" hidden>
-          <ul class="herramientas" id="motor-tools"></ul>
-          <p class="hint">Los datos se procesan en este equipo (<code id="motor-url"></code>) y no salen de él.</p>
-        </div>
-        <div id="motor-off" hidden>
-          <p>El motor no responde en <code id="motor-url-off"></code>. Para iniciarlo:</p>
-          <ol class="pasos-iniciar">
-            <li>En Windows, abre la carpeta <code>engine</code> del repositorio y haz doble clic en
-              <strong>start.bat</strong>. <span class="hint">O en la terminal de Ubuntu:</span>
-              <code>cd fmri-copilot/engine &amp;&amp; ./start.sh</code></li>
-            <li>Deja esa ventana abierta mientras procesas.</li>
-            <li>Si el navegador pregunta si esta página puede conectarse a dispositivos de la red local, responde
-              <strong>Permitir</strong>: así habla con el motor de este equipo.</li>
-          </ol>
-          <div class="fila-acciones">
-            <button type="button" class="btn-secondary" id="motor-retry">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg> Reintentar</button>
-            <a class="btn-ghost" href="guias.html#procesamiento-auto">Guía del procesamiento automático</a>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <div class="proc-grid">
+      <aside class="proc-side" aria-label="Motor y estudios">
+        <!-- ===== Estado del motor ===== -->
+        <section class="hoja proc-motor" aria-labelledby="h-motor">
+          <div class="hoja-head">
+            <h2 id="h-motor">Motor local</h2>
+            <span class="sello" id="motor-sello" data-estado="apagado">Buscando…</span>
+          </div>
+          <div class="hoja-body">
+            <div id="motor-ok" hidden>
+              <ul class="herramientas" id="motor-tools"></ul>
+              <p class="hint">Los datos se procesan en este equipo (<code id="motor-url"></code>) y no salen de él.</p>
+            </div>
+            <div id="motor-off" hidden>
+              <p>El motor no responde en <code id="motor-url-off"></code>. Para iniciarlo:</p>
+              <ol class="pasos-iniciar">
+                <li>En Windows, abre la carpeta <code>engine</code> del repositorio y haz doble clic en
+                  <strong>start.bat</strong>. <span class="hint">O en la terminal de Ubuntu:</span>
+                  <code>cd fmri-copilot/engine &amp;&amp; ./start.sh</code></li>
+                <li>Deja esa ventana abierta mientras procesas.</li>
+                <li>Si el navegador pregunta si esta página puede conectarse a dispositivos de la red local, responde
+                  <strong>Permitir</strong>: así habla con el motor de este equipo.</li>
+              </ol>
+              <div class="fila-acciones">
+                <button type="button" class="btn-secondary" id="motor-retry">
+                  <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg> Reintentar</button>
+                <a class="btn-ghost" href="guias.html#procesamiento-auto">Guía del procesamiento automático</a>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== Estudios en el motor ===== -->
+        <section class="hoja proc-lista" aria-labelledby="h-estudios">
+          <div class="hoja-head">
+            <h2 id="h-estudios">Estudios en este equipo</h2>
+            <button type="button" class="btn-mini" id="btn-refrescar" aria-label="Actualizar la lista">
+              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg></button>
+          </div>
+          <div class="hoja-body">
+            <button type="button" class="btn-secondary btn-nuevo" id="btn-nuevo">
+              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"/></svg> Nuevo estudio</button>
+            <ul class="lista-estudios" id="lista-estudios"></ul>
+          </div>
+        </section>
+      </aside>
+
       <div class="proc-main">
 
         <!-- ===== 1. Datos ===== -->
@@ -207,19 +223,6 @@
         </section>
       </div>
 
-      <!-- ===== Estudios en el motor ===== -->
-      <aside class="hoja proc-lista" aria-labelledby="h-estudios">
-        <div class="hoja-head">
-          <h2 id="h-estudios">Estudios en este equipo</h2>
-          <button type="button" class="btn-mini" id="btn-refrescar" aria-label="Actualizar la lista">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg></button>
-        </div>
-        <div class="hoja-body">
-          <button type="button" class="btn-secondary btn-nuevo" id="btn-nuevo">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"/></svg> Nuevo estudio</button>
-          <ul class="lista-estudios" id="lista-estudios"></ul>
-        </div>
-      </aside>
     </div>
   </main>
 

@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 
-<body class="ns-page">
+<body class="ns-page" data-modo="inv">
 
   <nav class="navbar" aria-label="Principal">
     <div class="nav-left">
@@ -27,7 +27,23 @@
 
   <main class="ns-layout">
 
-    <!-- ===== Columna izquierda: escenario y controles ===== -->
+    <!-- ===== Izquierda: el recorrido de la secuencia ===== -->
+    <aside class="ns-seq" aria-label="Secuencia de la sesión">
+      <section class="side-panel sequence-panel" aria-labelledby="h-secuencia">
+        <div class="sequence-header">
+          <h3 id="h-secuencia">Secuencia</h3>
+          <span class="sequence-total" id="sequence-total-duration-inv"></span>
+        </div>
+        <ol id="sequence-list-inv" class="sequence-list"></ol>
+        <p id="sequence-empty-hint-inv" class="hint">Configura una tarea en el panel de la derecha y agrégala para armar la secuencia.</p>
+        <p class="hint" id="preload-status-inv" aria-live="polite"></p>
+        <button id="btn-download-report" class="btn-secondary" disabled>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
+          Descargar reporte (.txt)</button>
+      </section>
+    </aside>
+
+    <!-- ===== Centro: lo que pasa ahora ===== -->
     <section class="ns-left panel" aria-label="Reproducción">
       <div class="now-bar" aria-live="polite">
         <span class="sello" id="now-state" data-estado="apagado">Sin tareas</span>
@@ -77,8 +93,8 @@
             <span class="visually-hidden">Reproducir</span></button>
           <button id="btn-next-instance" class="btn-secondary" disabled aria-label="Tarea siguiente">Siguiente
             <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#next"/></svg></button>
-          <span class="kbd-hint"><kbd>Espacio</kbd> reproduce o pausa</span>
         </div>
+        <span class="kbd-hint"><kbd>Espacio</kbd> reproduce o pausa</span>
         <button id="btn-open-presenter" class="btn-secondary"
           title="Abre una ventana sin controles para proyectar al paciente">
           <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#monitor"/></svg>
@@ -87,31 +103,9 @@
       </div>
     </section>
 
-    <!-- ===== Columna derecha: con scroll propio ===== -->
+    <!-- ===== Derecha: configurar tareas, FEAT y parámetros ===== -->
     <aside class="ns-right" aria-label="Preparación de la sesión">
 
-      <details class="side-panel" id="panel-params-inv" data-remember open>
-        <summary><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sliders"/></svg> Parámetros
-          <span id="params-summary" class="panel-summary"></span></summary>
-        <div class="settings-row">
-          <label class="toggle-switch">
-            <input type="checkbox" id="toggle-explainers-inv" checked>
-            Videos explicativos
-          </label>
-
-          <div class="language-selector" id="language-selector-inv" role="group" aria-labelledby="lbl-idioma">
-            <span class="language-label" id="lbl-idioma">Idioma</span>
-            <button type="button" class="language-btn active" data-lang="es" aria-pressed="true">Español</button>
-            <button type="button" class="language-btn" data-lang="en" aria-pressed="false">English</button>
-          </div>
-
-          <div class="handedness-selector" id="handedness-selector-inv" role="group" aria-labelledby="lbl-lat">
-            <span class="handedness-label" id="lbl-lat">Lateralidad</span>
-            <button type="button" class="handedness-btn active" data-hand="diestro" aria-pressed="true">Diestro</button>
-            <button type="button" class="handedness-btn" data-hand="zurdo" aria-pressed="false">Zurdo</button>
-          </div>
-        </div>
-      </details>
 
       <details class="side-panel" id="panel-config-inv" data-remember open>
         <summary><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#images"/></svg> Configurar tarea</summary>
@@ -126,15 +120,15 @@
           <div class="params-grid" id="params-grid">
             <div class="tasks-dropdown">
               <label for="num-blocks-input" class="field-label">Bloques</label>
-              <input type="number" id="num-blocks-input" step="2" min="6" disabled aria-describedby="num-blocks-hint">
+              <input type="number" id="num-blocks-input" step="2" min="6" placeholder="n.º" disabled aria-describedby="num-blocks-hint">
             </div>
             <div class="tasks-dropdown">
               <label for="block-duration-input" class="field-label">Segundos / bloque</label>
-              <input type="number" id="block-duration-input" step="0.5" min="0.5" disabled>
+              <input type="number" id="block-duration-input" step="0.5" min="0.5" placeholder="s" disabled>
             </div>
             <div class="tasks-dropdown">
               <label for="stimuli-per-block-input" class="field-label">Estímulos / bloque</label>
-              <input type="number" id="stimuli-per-block-input" step="1" min="1" disabled
+              <input type="number" id="stimuli-per-block-input" step="1" min="1" placeholder="n.º" disabled
                 aria-describedby="stimuli-per-block-hint">
             </div>
           </div>
@@ -170,18 +164,29 @@
         <div id="fsf-panel"></div>
       </details>
 
-      <section class="side-panel sequence-panel" aria-labelledby="h-secuencia">
-        <div class="sequence-header">
-          <h3 id="h-secuencia">Secuencia de la sesión</h3>
-          <span class="sequence-total" id="sequence-total-duration-inv"></span>
+
+      <details class="side-panel" id="panel-params-inv" data-remember open>
+        <summary><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sliders"/></svg> Parámetros
+          <span id="params-summary" class="panel-summary"></span></summary>
+        <div class="settings-row">
+          <label class="toggle-switch">
+            <input type="checkbox" id="toggle-explainers-inv" checked>
+            Videos explicativos
+          </label>
+
+          <div class="language-selector" id="language-selector-inv" role="group" aria-labelledby="lbl-idioma">
+            <span class="language-label" id="lbl-idioma">Idioma</span>
+            <button type="button" class="language-btn active" data-lang="es" aria-pressed="true">Español</button>
+            <button type="button" class="language-btn" data-lang="en" aria-pressed="false">English</button>
+          </div>
+
+          <div class="handedness-selector" id="handedness-selector-inv" role="group" aria-labelledby="lbl-lat">
+            <span class="handedness-label" id="lbl-lat">Lateralidad</span>
+            <button type="button" class="handedness-btn active" data-hand="diestro" aria-pressed="true">Diestro</button>
+            <button type="button" class="handedness-btn" data-hand="zurdo" aria-pressed="false">Zurdo</button>
+          </div>
         </div>
-        <ol id="sequence-list-inv" class="sequence-list"></ol>
-        <p id="sequence-empty-hint-inv" class="hint">Configura una tarea arriba y agrégala para armar la secuencia.</p>
-        <p class="hint" id="preload-status-inv" aria-live="polite"></p>
-        <button id="btn-download-report" class="btn-secondary" disabled>
-          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
-          Descargar reporte de la sesión (.txt)</button>
-      </section>
+      </details>
     </aside>
 
   </main>

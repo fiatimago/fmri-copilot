@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 
-<body class="ns-page">
+<body class="ns-page" data-modo="sesion">
 
   <nav class="navbar" aria-label="Principal">
     <div class="nav-left">
@@ -27,7 +27,25 @@
 
   <main class="ns-layout">
 
-    <!-- ===== Columna izquierda: fija, sin scroll ===== -->
+    <!-- ===== Izquierda: el recorrido de la secuencia ===== -->
+    <aside class="ns-seq" aria-label="Secuencia de la sesión">
+      <section class="side-panel sequence-panel" aria-labelledby="h-secuencia">
+        <div class="sequence-header">
+          <h3 id="h-secuencia">Secuencia <span id="sequence-count"></span></h3>
+          <span class="sequence-total" id="sequence-total-duration"></span>
+        </div>
+        <ol id="sequence-list" class="sequence-list"></ol>
+        <p id="sequence-empty-hint" class="hint">Agrega tareas con los botones de abajo (o arrástralas
+          aquí). Se pueden repetir; la primera se carga automáticamente.</p>
+        <p class="hint" id="preload-status" aria-live="polite"></p>
+        <div class="add-task-buttons" id="add-task-buttons"></div>
+        <button id="btn-download-report" class="btn-secondary" disabled>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
+          Descargar reporte (.txt)</button>
+      </section>
+    </aside>
+
+    <!-- ===== Centro: lo que pasa ahora ===== -->
     <section class="ns-left panel" aria-label="Reproducción">
       <div class="now-bar" aria-live="polite">
         <span class="sello" id="now-state" data-estado="apagado">Sin tareas</span>
@@ -68,8 +86,8 @@
             <span class="visually-hidden">Reproducir</span></button>
           <button id="btn-next-task" class="btn-secondary" disabled aria-label="Tarea siguiente">Siguiente
             <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#next"/></svg></button>
-          <span class="kbd-hint"><kbd>Espacio</kbd> reproduce o pausa</span>
         </div>
+        <span class="kbd-hint"><kbd>Espacio</kbd> reproduce o pausa</span>
         <button id="btn-open-presenter" class="btn-secondary"
           title="Abre una ventana sin controles para proyectar al paciente">
           <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#monitor"/></svg>
@@ -78,7 +96,7 @@
       </div>
     </section>
 
-    <!-- ===== Columna derecha: la única con scroll ===== -->
+    <!-- ===== Derecha: preparación y guion ===== -->
     <aside class="ns-right" aria-label="Preparación de la sesión">
 
       <details class="side-panel" id="panel-params" data-remember open>
@@ -104,20 +122,6 @@
         </div>
       </details>
 
-      <section class="side-panel sequence-panel" aria-labelledby="h-secuencia">
-        <div class="sequence-header">
-          <h3 id="h-secuencia">Secuencia <span id="sequence-count"></span></h3>
-          <span class="sequence-total" id="sequence-total-duration"></span>
-        </div>
-        <ol id="sequence-list" class="sequence-list"></ol>
-        <p id="sequence-empty-hint" class="hint">Agrega tareas con los botones de abajo (o arrástralas
-          aquí). Se pueden repetir; la primera se carga automáticamente.</p>
-        <p class="hint" id="preload-status" aria-live="polite"></p>
-        <div class="add-task-buttons" id="add-task-buttons"></div>
-        <button id="btn-download-report" class="btn-secondary" disabled>
-          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
-          Descargar reporte de la sesión (.txt)</button>
-      </section>
 
       <details class="side-panel" id="panel-guion" data-remember open>
         <summary><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#script"/></svg> Guion</summary>

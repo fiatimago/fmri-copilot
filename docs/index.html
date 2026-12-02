@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 
-<body>
+<body data-modo="inicio">
 
   <nav class="navbar" aria-label="Principal">
     <div class="nav-left">
@@ -27,14 +27,15 @@
 
   <main class="inicio">
     <header class="inicio-head">
+      <img src="assets/logo-128.png" alt="" class="inicio-logo" width="72" height="72">
       <div>
         <h1>fMRI Copilot</h1>
         <p>Presenta los paradigmas al paciente desde la sala de control, deja registro de lo que pasó en
           cada tarea y procesa el estudio en este mismo equipo.</p>
-      </div>
-      <div class="inicio-estado">
-        <span class="sello" data-estado="apagado" id="version-sello">Versión —</span>
-        <span>No es dispositivo médico ni software de diagnóstico.</span>
+        <div class="inicio-estado">
+          <span class="sello" data-estado="apagado" id="version-sello">Versión —</span>
+          <span>No es dispositivo médico ni software de diagnóstico.</span>
+        </div>
       </div>
     </header>
 
@@ -45,7 +46,7 @@
           <span class="modo-nombre">Sesión clínica</span>
           <span class="modo-desc">Secuencia de paradigmas en video, con explicativos, guion al paciente, tareas
             auditivas y reporte de la sesión.</span>
-          <span class="modo-ir btn-secondary">Abrir</span>
+          <span class="modo-ir" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#arrow"/></svg></span>
         </a>
       </li>
       <li>
@@ -54,7 +55,7 @@
           <span class="modo-nombre">Investigación</span>
           <span class="modo-desc">Paradigmas por imágenes con bloques, duración y estímulos configurables. Genera el
             diseño FEAT (.fsf) de cada tarea.</span>
-          <span class="modo-ir btn-secondary">Abrir</span>
+          <span class="modo-ir" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#arrow"/></svg></span>
         </a>
       </li>
       <li>
@@ -63,7 +64,7 @@
           <span class="modo-nombre">Procesamiento</span>
           <span class="modo-desc">Arrastra el estudio y corre FEAT (o fMRIPrep + FEAT) con el motor local. Los
             datos no salen del equipo.</span>
-          <span class="modo-ir btn-secondary">Abrir</span>
+          <span class="modo-ir" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#arrow"/></svg></span>
         </a>
       </li>
       <li>
@@ -72,7 +73,7 @@
           <span class="modo-nombre">Guías</span>
           <span class="modo-desc">Instalación del entorno, entrevista y guion, validación en el equipo y
             procesamiento.</span>
-          <span class="modo-ir btn-secondary">Abrir</span>
+          <span class="modo-ir" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#arrow"/></svg></span>
         </a>
       </li>
     </ul>
