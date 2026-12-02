@@ -256,7 +256,8 @@ def mni_background():
 def main() -> None:
     import uvicorn
 
-    uvicorn.run(app, host=settings.host, port=settings.port, log_level="warning")
+    # Las conexiones de progreso (SSE) quedan abiertas: sin este límite, Ctrl+C esperaría a que la página se cierre.
+    uvicorn.run(app, host=settings.host, port=settings.port, log_level="warning", timeout_graceful_shutdown=3)
 
 
 if __name__ == "__main__":
