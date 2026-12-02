@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 
 # FSL y demás variables del equipo
 [ -f "$HOME/.profile" ] && source "$HOME/.profile" >/dev/null 2>&1 || true
-if [ -f .env ]; then set -a; source <(grep -E '^FMRI_[A-Z_]+=' .env | sed 's/^\(FMRI_[A-Z_]*\)=~\//\1=$HOME\//'); set +a; fi
+if [ -f .env ]; then set -a; source <(tr -d '' < .env | grep -E '^FMRI_[A-Z_]+=' | sed 's/^\(FMRI_[A-Z_]*\)=~\//\1=$HOME\//'); set +a; fi
 
 VENV="${FMRI_VENV:-$HOME/.fmri-copilot/venv}"
 if [ ! -x "$VENV/bin/python" ]; then

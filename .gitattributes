@@ -1,3 +1,4 @@
 *.sh text eol=lf
 *.bat text eol=crlf
 *.fsf text eol=lf
+engine/.env* text eol=lf
