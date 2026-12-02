@@ -54,3 +54,25 @@ def test_tcl_unsafe_paths_are_rejected():
     for bad in ["/x/$HOME/b", "/x/[exec rm]/b", 'a"b', "a\\b"]:
         with pytest.raises(ValueError):
             fsf.finalize(template(), bold_path=bad, outputdir="/x/o", total_voxels=1, confounds_path=None)
+
+
+def test_injection_lines_and_values_are_rejected():
+    base = template()
+    extra = base.replace("set fmri(tr) 2.000000", "set fmri(tr) 2.000000\nexec rm -rf /tmp/x", 1)
+    with pytest.raises(ValueError):
+        fsf.check_against_templates(extra, FSF_DIR)
+    for field, value in [("fmri(on1)", "20; exec ls"), ("fmri(npts)", "[exec ls]"),
+                         ("fmri(outputdir)", '"$HOME"'), ("feat_files(1)", '"/etc/passwd"')]:
+        with pytest.raises(ValueError):
+            fsf.check_against_templates(fsf.set_field(base, field, value), FSF_DIR)
+    changed_comment = base.replace("# TR(s)", "# TR(s) [exec ls]", 1)
+    with pytest.raises(ValueError):
+        fsf.check_against_templates(changed_comment, FSF_DIR)
+
+
+def test_generated_values_are_accepted():
+    t = fsf.set_field(template(), "fmri(tr)", "2.500000")
+    t = fsf.set_field(t, "fmri(outputdir)", '"MOTOR_IZQ"')
+    t = fsf.set_field(t, "feat_files(1)", '"RUTA_AL_BOLD_4D"')
+    t = fsf.set_field(t, "fmri(paradigm_hp)", "72")
+    assert fsf.check_against_templates(t, FSF_DIR) == "100x20.fsf"

@@ -429,7 +429,9 @@
         </tr>`;
       })
       .join("") || `<tr><td colspan="8" class="hint">No se encontró ninguna BOLD (4D con al menos 10 volúmenes).</td></tr>`;
+    const prevAnat = $("anat-select").value;
     $("anat-select").innerHTML = anats.map((a) => `<option value="${a.id}">${esc(a.description || a.name)}</option>`).join("") || '<option value="">No se encontró anatómica</option>';
+    if (anats.some((a) => a.id === prevAnat)) $("anat-select").value = prevAnat;
     validateRun();
   }
 
@@ -560,7 +562,9 @@
 
   $("btn-cancelar").addEventListener("click", async () => {
     try {
-      await api(`/studies/${study.id}/cancel`, { method: "POST" });
+      const r = await api(`/studies/${study.id}/cancel`, { method: "POST" });
+      UI.toast(r.cancelled ? "Cancelando…" : "Este estudio ya no está en proceso.");
+      refresh();
     } catch (err) {
       UI.toast(err.message);
     }
@@ -639,15 +643,15 @@
     const res = study.results || [];
     $("sec-resultados").hidden = !res.length;
     const host = $("resultados");
-    const have = new Set([...host.querySelectorAll("[data-code]")].map((el) => el.dataset.code));
-    if (res.length === have.size && res.every((r) => have.has(r.code))) return; // ya dibujados
+    const have = new Set([...host.querySelectorAll("[data-feat]")].map((el) => el.dataset.feat));
+    if (res.length === have.size && res.every((r) => have.has(r.feat_dir))) return; // ya dibujados
     viewers.splice(0);
     host.innerHTML = res.map((r, i) => {
       const qc = r.qc || {};
       const pass = qc.pass;
       const z = r.zstat || {};
       const fp = qc.fmriprep;
-      return `<article class="resultado" data-code="${esc(r.code)}">
+      return `<article class="resultado" data-code="${esc(r.code)}" data-feat="${esc(r.feat_dir)}">
         <header class="resultado-head">
           <h3>${esc(r.code)}</h3>
           <span class="sello${pass ? "" : " lleno"}" data-estado="${pass ? "ok" : "error"}">
@@ -701,7 +705,7 @@
       ]);
       nv.setSliceType(nv.sliceTypeMultiplanar);
       viewers.push(nv);
-      status.textContent = `Fondo: ${r.background === "mni" ? "MNI152 2 mm de FSL" : "example_func de FEAT"} · mapa z umbralizado (2,3 a ${zmax.toFixed(1)}). Clic para mover el cursor.`;
+      status.textContent = `Fondo: ${r.background === "mni" ? "MNI152 2 mm de FSL" : "example_func de FEAT"} · mapa z umbralizado (2,3 a ${zmax.toLocaleString("es-CO", { maximumFractionDigits: 1 })}). Clic para mover el cursor.`;
     } catch (err) {
       status.textContent = `No se pudo mostrar el visor: ${err.message}`;
     }
@@ -717,7 +721,13 @@
 
   $("motor-retry").addEventListener("click", checkMotor);
   checkMotor();
+  // Sin motor se reintenta cada 8 s; con motor se confirma cada 20 s que siga vivo.
+  let lastCheck = 0;
   setInterval(() => {
-    if (!motorOk) checkMotor();
+    const now = Date.now();
+    if (!motorOk || now - lastCheck > 20000) {
+      lastCheck = now;
+      checkMotor();
+    }
   }, 8000);
 })();

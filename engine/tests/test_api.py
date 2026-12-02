@@ -56,3 +56,18 @@ def test_run_rejects_lesion_in_full_mode(monkeypatch, data_dir):
 
 def test_windows_path_conversion():
     assert str(main._to_wsl_path(r"C:\Users\x\estudio")) == "/mnt/c/Users/x/estudio"
+
+
+def test_untrusted_host_is_rejected(monkeypatch, data_dir):
+    c = client(monkeypatch)
+    assert c.get("/studies", headers={"Host": "evil.example"}).status_code == 400
+    assert c.get("/studies", headers={"Host": "127.0.0.1:8765"}).status_code == 200
+
+
+def test_recover_after_restart(monkeypatch, data_dir):
+    from app import studies
+    meta = studies.new_study("x")
+    studies.update(meta["id"], status="procesando")
+    studies.recover_after_restart()
+    after = studies.load(meta["id"])
+    assert after["status"] == "error" and "reinició" in after["error"]

@@ -38,20 +38,56 @@ def set_field(text: str, field: str, value: str) -> str:
     return rx.sub(lambda m: m.group(1) + value, text, count=1)
 
 
+# Valores aceptados en los campos que cambian. FEAT carga el .fsf como código Tcl, así que
+# nada fuera de esta forma puede llegar a `feat`.
+_NUM = r"-?\d{1,6}(?:\.\d{1,6})?"
+FIELD_RULES = {
+    "fmri(tr)": _NUM,
+    "fmri(npts)": r"\d{1,5}",
+    "fmri(ndelete)": r"\d{1,4}",
+    "fmri(off1)": _NUM,
+    "fmri(on1)": _NUM,
+    "fmri(phase1)": _NUM,
+    "fmri(stop1)": _NUM,
+    "fmri(paradigm_hp)": _NUM,
+    "fmri(outputdir)": r'"[A-Z][A-Z_]{0,30}"',
+    "feat_files(1)": r'"RUTA_AL_BOLD_4D"',
+}
+assert set(FIELD_RULES) == ALLOWED_DIFF
+
+
 def check_against_templates(text: str, fsf_dir: Path) -> str:
-    """Devuelve el nombre de la plantilla de la que sale el diseño o lanza ValueError."""
-    fields = parse_fields(text)
-    best = None
+    """Devuelve el nombre de la plantilla de la que sale el diseño o lanza ValueError.
+
+    El texto tiene que ser la plantilla línea por línea: comentarios y líneas idénticos, y solo
+    los campos permitidos con valores de la forma esperada (números o el código de la tarea).
+    """
+    lines = text.replace("\r\n", "\n").split("\n")
+    problems = None
     for tpl in sorted(fsf_dir.glob("*.fsf")):
-        tf = parse_fields(tpl.read_text(encoding="utf-8"))
-        if set(tf) != set(fields):
+        tlines = tpl.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
+        if len(tlines) != len(lines):
             continue
-        diff = {k for k in tf if tf[k] != fields[k]}
-        if diff <= ALLOWED_DIFF:
+        bad = []
+        for i, (a, b) in enumerate(zip(tlines, lines), 1):
+            if a == b:
+                continue
+            ma, mb = _SET_RE.match(a), _SET_RE.match(b)
+            if not ma or not mb or ma.group(1) != mb.group(1):
+                bad.append(f"línea {i}")
+                continue
+            field = ma.group(1)
+            rule = FIELD_RULES.get(field)
+            if rule is None:
+                bad.append(field)
+            elif not re.fullmatch(rule, mb.group(2)):
+                bad.append(f"{field} = {mb.group(2)[:40]}")
+        if not bad:
             return tpl.name
-        best = (tpl.name, sorted(diff - ALLOWED_DIFF))
-    if best:
-        raise ValueError(f"El diseño cambia campos no permitidos respecto a {best[0]}: {', '.join(best[1])}")
+        if problems is None or len(bad) < len(problems[1]):
+            problems = (tpl.name, bad)
+    if problems:
+        raise ValueError(f"El diseño no coincide con {problems[0]}: {', '.join(problems[1][:6])}")
     raise ValueError("El diseño no corresponde a ninguna plantilla institucional")
 
 

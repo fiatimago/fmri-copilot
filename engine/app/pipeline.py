@@ -27,6 +27,7 @@ from .series import find_dicoms, scan_niftis
 
 _queue: "queue.Queue[tuple[str, str, dict]]" = queue.Queue()
 _current: dict = {"sid": None, "proc": None, "container": None, "cancel": False}
+_queued_cancel: set[str] = set()  # estudios cancelados mientras esperaban en la cola
 _cur_lock = threading.Lock()
 
 
@@ -41,9 +42,13 @@ class StageError(Exception):
 # ---------------------------------------------------------------- utilidades de ejecución
 
 def _env_without_display() -> dict:
+    """Entorno para los comandos: sin ventanas y sin restos de conda (bioimg confunde a FSL)."""
     env = dict(os.environ)
     env.pop("DISPLAY", None)
     env.pop("WAYLAND_DISPLAY", None)
+    for k in [k for k in env if k.startswith("CONDA_") or k == "_CE_CONDA"]:
+        env.pop(k, None)
+    env["PATH"] = ":".join(p for p in env.get("PATH", "").split(":") if "/envs/" not in p)
     return env
 
 
@@ -67,6 +72,9 @@ def run_cmd(sid: str, stage: str, cmd: str, *, login: bool = False, container: s
         )
         with _cur_lock:
             _current["proc"], _current["container"] = proc, container
+            cancelled_meanwhile = _current["cancel"]
+        if cancelled_meanwhile:  # se canceló justo antes de registrar el proceso
+            _kill(proc, container)
         last_emit = 0.0
         pending: list[str] = []
         for line in proc.stdout:  # type: ignore[union-attr]
@@ -86,6 +94,16 @@ def run_cmd(sid: str, stage: str, cmd: str, *, login: bool = False, container: s
     return rc
 
 
+def _kill(proc, container) -> None:
+    if container:
+        subprocess.run(["docker", "rm", "-f", container], capture_output=True)
+    if proc and proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+
 class Stage:
     """Contexto que mide el tiempo de una etapa y lo guarda en study.json."""
 
@@ -94,24 +112,28 @@ class Stage:
 
     def __enter__(self):
         self.t0 = time.time()
-        meta = studies.load(self.sid)
-        meta["stages"] = [s for s in meta["stages"] if s["key"] != self.key] + [
-            {"key": self.key, "label": self.label, "status": "corriendo", "started": studies.now_iso(), "seconds": None}
-        ]
-        studies.save(meta)
+
+        def add(meta):
+            meta["stages"] = [s for s in meta["stages"] if s["key"] != self.key] + [
+                {"key": self.key, "label": self.label, "status": "corriendo", "started": studies.now_iso(), "seconds": None}
+            ]
+
+        studies.mutate(self.sid, add)
         studies.emit(self.sid, "stage", key=self.key, label=self.label, status="corriendo")
         return self
 
     def __exit__(self, exc_type, exc, tb):
         secs = round(time.time() - self.t0, 1)
         status = "ok" if exc_type is None else ("cancelado" if exc_type is Cancelled else "error")
-        meta = studies.load(self.sid)
-        for s in meta["stages"]:
-            if s["key"] == self.key:
-                s.update(status=status, seconds=secs, ended=studies.now_iso())
-                if exc is not None and status == "error":
-                    s["error"] = str(exc)
-        studies.save(meta)
+        def close(meta):
+            for s in meta["stages"]:
+                if s["key"] == self.key:
+                    s.update(status=status, seconds=secs, ended=studies.now_iso())
+                    if exc is not None and status == "error":
+                        s["error"] = str(exc)
+
+        if studies.exists(self.sid):
+            studies.mutate(self.sid, close)
         studies.emit(self.sid, "stage", key=self.key, label=self.label, status=status, seconds=secs,
                      error=str(exc) if exc is not None and status == "error" else None)
         return False
@@ -128,16 +150,19 @@ def enqueue(sid: str, kind: str, payload: dict | None = None) -> None:
 def cancel(sid: str) -> bool:
     with _cur_lock:
         if _current["sid"] != sid:
-            return False
+            # Todavía en la cola: se marca para saltarlo cuando le toque.
+            try:
+                queued = studies.load(sid).get("status") == "en_cola"
+            except KeyError:
+                queued = False
+            if queued:
+                _queued_cancel.add(sid)
+                studies.update(sid, status="cancelado")
+                studies.emit(sid, "status", status="cancelado")
+            return queued
         _current["cancel"] = True
         proc, container = _current["proc"], _current["container"]
-    if container:
-        subprocess.run(["docker", "rm", "-f", container], capture_output=True)
-    if proc and proc.poll() is None:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+    _kill(proc, container)
     return True
 
 
@@ -148,6 +173,10 @@ def busy_with() -> str | None:
 def worker() -> None:
     while True:
         sid, kind, payload = _queue.get()
+        if sid in _queued_cancel or not studies.exists(sid):
+            _queued_cancel.discard(sid)
+            _queue.task_done()
+            continue
         with _cur_lock:
             _current.update(sid=sid, cancel=False)
         try:
@@ -164,14 +193,11 @@ def worker() -> None:
         except Cancelled:
             studies.update(sid, status="cancelado")
             studies.emit(sid, "status", status="cancelado")
-        except KeyError:
-            pass  # el estudio se borró mientras estaba en cola
         except Exception as exc:  # noqa: BLE001 — cualquier fallo se informa en la página
-            try:
-                studies.update(sid, status="error", error=str(exc))
-                studies.emit(sid, "status", status="error", error=str(exc))
-            except KeyError:
-                pass
+            if studies.exists(sid):  # si se borró mientras corría, no hay a quién avisar
+                msg = str(exc) if not isinstance(exc, KeyError) else f"Error interno del motor (KeyError {exc})"
+                studies.update(sid, status="error", error=msg)
+                studies.emit(sid, "status", status="error", error=msg)
         finally:
             with _cur_lock:
                 _current.update(sid=None, proc=None, container=None, cancel=False)
@@ -179,6 +205,7 @@ def worker() -> None:
 
 
 def start_worker() -> None:
+    studies.recover_after_restart()
     threading.Thread(target=worker, daemon=True, name="motor-fmri").start()
 
 
@@ -211,10 +238,11 @@ def do_scan(sid: str) -> None:
     with Stage(sid, "deteccion", "Detección de series"):
         items = scan_niftis(scan_roots)
         # un NIfTI que esté en input/ y además en nifti/ no se repite: se prefiere el convertido
-    meta = studies.load(sid)
-    meta["series"] = items
-    meta["has_dicom"] = bool(dicoms)
-    studies.save(meta)
+    def put(meta):
+        meta["series"] = items
+        meta["has_dicom"] = bool(dicoms)
+
+    studies.mutate(sid, put)
     studies.emit(sid, "series", count=len(items))
 
 
@@ -261,6 +289,10 @@ def validate_run(meta: dict, payload: dict) -> list[dict]:
             raise ValueError("Archivo de confounds desconocido")
         if mode == "rapido" and s["kind"] == "bold_preproc_otro":
             raise ValueError(f"{s['name']}: usa la BOLD en espacio MNI152NLin6Asym_res-2.")
+        if mode == "completo" and s["kind"] != "bold":
+            raise ValueError(f"{s['name']}: el modo completo necesita la BOLD sin preprocesar.")
+        if mode == "rapido" and s["kind"] == "bold_preproc" and not conf:
+            raise ValueError(f"{s['name']}: faltan los confounds de esta BOLD preprocesada.")
         out.append({"series": s["id"], "code": code, "taskId": t.get("taskId"), "fsf": fsf_text, "confounds": conf})
     if mode == "completo":
         anat = payload.get("anat")
@@ -272,12 +304,13 @@ def validate_run(meta: dict, payload: dict) -> list[dict]:
 
 
 def do_run(sid: str, payload: dict) -> None:
-    meta = studies.load(sid)
-    meta["results"] = []
-    meta["run"] = {"mode": payload["mode"], "lesion": bool(payload.get("lesion")), "tasks": payload["tasks"],
-                   "started": studies.now_iso()}
-    meta["stages"] = [s for s in meta["stages"] if s["key"] in ("dcm2niix", "deteccion")]
-    studies.save(meta)
+    def start(meta):
+        meta["results"] = []
+        meta["run"] = {"mode": payload["mode"], "lesion": bool(payload.get("lesion")), "tasks": payload["tasks"],
+                       "started": studies.now_iso()}
+        meta["stages"] = [s for s in meta["stages"] if s["key"] in ("dcm2niix", "deteccion")]
+
+    meta = studies.mutate(sid, start)
     t0 = time.time()
     if payload["mode"] == "completo":
         prepared = run_full_preproc(sid, payload)
@@ -285,10 +318,11 @@ def do_run(sid: str, payload: dict) -> None:
         prepared = [(t, _series_by_id(meta)[t["series"]]["path"], t.get("confounds")) for t in payload["tasks"]]
     for task, bold, conf in prepared:
         run_task(sid, task, bold, conf)
-    meta = studies.load(sid)
-    meta["run"]["seconds"] = round(time.time() - t0, 1)
-    meta["run"]["ended"] = studies.now_iso()
-    studies.save(meta)
+    def end(meta):
+        meta["run"]["seconds"] = round(time.time() - t0, 1)
+        meta["run"]["ended"] = studies.now_iso()
+
+    studies.mutate(sid, end)
 
 
 def prepare_confounds(sid: str, code: str, conf: str | None) -> str | None:
@@ -338,9 +372,7 @@ def run_task(sid: str, task: dict, bold: str, conf: str | None) -> None:
             raise StageError(f"FEAT no terminó bien para {code} (revisa {feat_dir}/report_log.html)")
     with Stage(sid, f"qc:{code}", f"{code} · control de calidad"):
         result = build_result(sid, task, bold, conf, feat_dir)
-    meta = studies.load(sid)
-    meta["results"].append(result)
-    studies.save(meta)
+    studies.mutate(sid, lambda meta: meta["results"].append(result))
     studies.emit(sid, "result", code=code)
 
 
@@ -440,11 +472,14 @@ def _copy_with_sidecar(src: str, dst_base: Path, extra: dict) -> None:
     Path(str(dst_base) + ".json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
 
-def _chown_back(sid: str, stage: str, folder: Path) -> None:
+def _chown_back(folder: Path, log_path: Path) -> None:
+    """Devuelve los permisos (lo que la guía hace con sudo chown). Corre siempre, también al cancelar."""
     uid, gid = os.getuid(), os.getgid()
-    run_cmd(sid, stage, (
-        f"docker run --rm --entrypoint chown -v {shlex.quote(str(folder))}:/d "
-        f"{shlex.quote(settings.fmriprep_image)} -R {uid}:{gid} /d"), log_name=f"{stage}_chown")
+    cmd = ["docker", "run", "--rm", "--entrypoint", "chown", "-v", f"{folder}:/d",
+           settings.fmriprep_image, "-R", f"{uid}:{gid}", "/d"]
+    with open(log_path, "a", encoding="utf-8") as log:
+        log.write("\n$ " + " ".join(shlex.quote(c) for c in cmd) + "\n")
+        subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
 
 
 def run_full_preproc(sid: str, payload: dict) -> list[tuple[dict, str, str]]:
@@ -492,6 +527,7 @@ def run_full_preproc(sid: str, payload: dict) -> list[tuple[dict, str, str]]:
             f"-v {shlex.quote(str(settings.license_path))}:/opt/freesurfer/license.txt:ro "
             f"-v {shlex.quote(str(settings.templateflow_home))}:/templateflow "
             f"-e TEMPLATEFLOW_HOME=/templateflow "
+            f"-e PYTHONUNBUFFERED=1 "  # sin TTY, sin esto el registro llega solo al final
             f"{shlex.quote(settings.fmriprep_image)} "
             f"/data /out participant "
             f"--participant-label {subj} "
@@ -503,8 +539,10 @@ def run_full_preproc(sid: str, payload: dict) -> list[tuple[dict, str, str]]:
             f"--low-mem "
             f"--notrack"
         )
-        rc = run_cmd(sid, "fmriprep", cmd, container=name)
-        _chown_back(sid, "fmriprep", out)
+        try:
+            rc = run_cmd(sid, "fmriprep", cmd, container=name)
+        finally:
+            _chown_back(out, d / "logs" / "fmriprep_chown.log")
         if rc != 0:
             raise StageError(f"fMRIPrep terminó con código {rc}")
     func = out / f"sub-{subj}" / "func"

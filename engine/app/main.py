@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from . import pipeline, studies
@@ -35,6 +36,10 @@ app.add_middleware(
     allow_headers=["*"],
     max_age=600,
 )
+
+
+# Contra DNS rebinding: solo se atiende a quien llama al motor por su nombre local.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
 
 @app.middleware("http")
@@ -145,13 +150,18 @@ def _to_wsl_path(p: str) -> Path:
 async def add_source(sid: str, request: Request):
     """Usa una carpeta que ya está en el equipo (no copia nada; se lee en su lugar)."""
     meta = _get(sid)
+    if meta["status"] in ("procesando", "en_cola"):
+        raise HTTPException(409, "El estudio se está procesando")
     body = await request.json()
     path = _to_wsl_path(str(body.get("path", "")))
     if not path.exists():
         raise HTTPException(400, f"No existe la ruta {path}")
-    if str(path) not in meta["sources"]:
-        meta["sources"].append(str(path))
-        studies.save(meta)
+
+    def add(m):
+        if str(path) not in m["sources"]:
+            m["sources"].append(str(path))
+
+    meta = studies.mutate(sid, add)
     return {"sources": meta["sources"]}
 
 
@@ -187,10 +197,13 @@ def cancel(sid: str):
 
 @app.delete("/studies/{sid}")
 def delete_study(sid: str):
-    meta = _get(sid)
-    if pipeline.busy_with() == sid or meta["status"] == "en_cola":
+    _get(sid)
+    if pipeline.busy_with() == sid:
         raise HTTPException(409, "Cancela el procesamiento antes de borrar el estudio")
-    studies.delete(sid)
+    try:
+        studies.delete(sid)  # si estaba en cola, el trabajador lo salta al no encontrarlo
+    except PermissionError as exc:
+        raise HTTPException(500, str(exc))
     return {"deleted": sid}
 
 

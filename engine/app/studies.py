@@ -77,6 +77,43 @@ def update(sid: str, **changes) -> dict:
         return meta
 
 
+def mutate(sid: str, fn) -> dict:
+    """Lee, modifica y guarda study.json sin que otro hilo escriba en medio."""
+    with _lock:
+        meta = load(sid)
+        fn(meta)
+        save(meta)
+        return meta
+
+
+def exists(sid: str) -> bool:
+    try:
+        return (study_dir(sid) / "study.json").is_file()
+    except KeyError:
+        return False
+
+
+def recover_after_restart() -> None:
+    """Al arrancar, nada está corriendo: lo que quedó en cola o procesando se marca como interrumpido."""
+    if not settings.data_dir.is_dir():
+        return
+    for p in settings.data_dir.iterdir():
+        f = p / "study.json"
+        if not f.is_file():
+            continue
+        try:
+            meta = json.loads(f.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if meta.get("status") in ("en_cola", "procesando"):
+            meta["status"] = "error"
+            meta["error"] = "El motor se reinició mientras este estudio estaba en proceso. Vuelve a procesarlo."
+            for s in meta.get("stages", []):
+                if s.get("status") == "corriendo":
+                    s["status"] = "error"
+            save(meta)
+
+
 def list_studies() -> list[dict]:
     out = []
     if not settings.data_dir.is_dir():
@@ -99,7 +136,12 @@ def delete(sid: str) -> None:
     if root not in target.parents:
         raise PermissionError("Ruta fuera de la carpeta de estudios")
     if d.exists():
-        shutil.rmtree(d)
+        errors = []
+        shutil.rmtree(d, onerror=lambda fn, path, exc: errors.append(path))
+        if errors:
+            raise PermissionError(
+                f"No se pudieron borrar {len(errors)} archivo(s) (probablemente quedaron a nombre de root tras Docker). "
+                f"Bórralos con: sudo rm -rf {d}")
     with _lock:
         _events.pop(sid, None)
 
