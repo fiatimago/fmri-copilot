@@ -4,8 +4,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# FSL y demás variables del equipo
+# FSL y demás variables del equipo: ~/.profile y el entorno de la guía de instalación
+# (~/programas/config/local.sh y entorno.sh, que normalmente carga ~/.bashrc).
+set +u
 [ -f "$HOME/.profile" ] && source "$HOME/.profile" >/dev/null 2>&1 || true
+[ -f "$HOME/programas/config/local.sh" ] && source "$HOME/programas/config/local.sh" >/dev/null 2>&1 || true
+[ -f "$HOME/programas/config/entorno.sh" ] && source "$HOME/programas/config/entorno.sh" >/dev/null 2>&1 || true
+set -u
 if [ -f .env ]; then set -a; source <(tr -d '\r' < .env | grep -E '^FMRI_[A-Z_]+=' | sed 's/^\(FMRI_[A-Z_]*\)=~\//\1=$HOME\//'); set +a; fi
 
 VENV="${FMRI_VENV:-$HOME/.fmri-copilot/venv}"
@@ -24,6 +29,6 @@ if [ ! -x "$VENV/bin/python" ]; then
 fi
 "$VENV/bin/pip" install -q -r requirements.txt
 
-command -v feat >/dev/null || echo "AVISO: no encuentro FSL (feat). Revisa FSLDIR en ~/.profile."
+command -v feat >/dev/null || echo "AVISO: no encuentro FSL (feat). Revisa que echo \$FSLDIR muestre la ruta (guía de instalación)."
 echo ">>> Motor de fMRI Copilot en http://127.0.0.1:${FMRI_PORT:-8765}  (Ctrl+C para detener)"
 exec "$VENV/bin/python" -m app.main

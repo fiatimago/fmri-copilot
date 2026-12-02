@@ -188,8 +188,8 @@ kbd {
   display: inline-block;
   padding: 0 0.35em;
   border: 1px solid var(--rule-strong);
-  border-bottom-width: 2px;
   border-radius: var(--r-1);
+  box-shadow: inset 0 -1px 0 var(--rule-strong);
   background: var(--sheet-2);
   color: var(--ink);
   font-size: 0.8em;
@@ -518,6 +518,10 @@ kbd {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink-muted);
+}
+
+.hint:empty {
+  display: none;
 }
 
 .field-hint,
@@ -1469,6 +1473,8 @@ input[type="radio"] {
 .stage-empty {
   position: absolute;
   inset: 0;
+  z-index: 2;
+  background: var(--stage);
   display: grid;
   place-content: center;
   gap: var(--sp-2);
@@ -2073,8 +2079,9 @@ input[type="radio"] {
 
 .params-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
   gap: var(--sp-3);
+  align-items: end;
 }
 
 .mode-selector {
@@ -2169,6 +2176,33 @@ input[type="radio"] {
   }
 
   .nav-brand-text {
+    display: none;
+  }
+
+  .nav-link {
+    padding: 0 var(--sp-2);
+  }
+
+  .now-bar {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .now-bar #now-title {
+    white-space: normal;
+  }
+
+  .now-clock {
+    grid-column: 1 / -1;
+    text-align: left;
+    font-size: var(--fs-xl);
+  }
+
+  .now-clock small {
+    display: inline;
+    margin-left: var(--sp-2);
+  }
+
+  .kbd-hint {
     display: none;
   }
 

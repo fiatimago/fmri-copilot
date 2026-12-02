@@ -66,6 +66,10 @@ class Settings:
             "FMRI_FMRIPREP_MEM": ("fmriprep_mem_mb", int),
             "FMRI_MOTION_CUTOFF_MM": ("motion_cutoff_mm", float),
         }
+        # Sin FMRI_CONDA_SH, se usa el conda del entorno de la guía de instalación (CONDA_DIR) si existe.
+        conda_dir = os.environ.get("CONDA_DIR")
+        if not env.get("FMRI_CONDA_SH") and conda_dir and (Path(conda_dir) / "etc/profile.d/conda.sh").is_file():
+            s.conda_sh = Path(conda_dir) / "etc/profile.d/conda.sh"
         for key, (attr, conv) in mapping.items():
             if env.get(key):
                 setattr(s, attr, conv(env[key]))
