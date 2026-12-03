@@ -5,42 +5,96 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Investigación — fMRI Copilot</title>
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/png" href="assets/favicon-64.png">
+  <meta name="color-scheme" content="dark">
   <link rel="stylesheet" href="css/style.css">
 </head>
 
-<body>
+<body class="ns-page" data-modo="inv">
+  <script src="js/icons.js"></script>
 
-  <nav class="navbar">
+  <nav class="navbar" aria-label="Principal">
     <div class="nav-left">
       <a href="index.html" class="nav-brand">
-        <img src="assets/logo.png" alt="Logo de fMRI Copilot" class="nav-logo">
-        fMRI Copilot
+        <img src="assets/logo-128.png" alt="" class="nav-logo" width="28" height="28">
+        <span class="nav-brand-text">fMRI Copilot</span>
       </a>
-      <a href="nueva-sesion.html" class="nav-link">Nueva sesión</a>
-      <a href="investigacion.html" class="nav-link active">Investigación</a>
+      <a href="nueva-sesion.html" class="nav-link">Sesión clínica</a>
+      <a href="investigacion.html" class="nav-link active" aria-current="page">Investigación</a>
+      <a href="procesamiento.html" class="nav-link">Procesamiento</a>
       <a href="guias.html" class="nav-link">Guías</a>
     </div>
   </nav>
 
-  <section class="view">
-    <div class="session-layout">
+  <main class="ns-layout">
 
-      <!-- Panel izquierdo: escenario donde se muestran las imágenes -->
-      <div class="panel player-panel">
+    <!-- ===== Izquierda: parámetros y secuencia ===== -->
+    <aside class="ns-seq" aria-label="Parámetros y secuencia">
+      <details class="side-panel" id="panel-params-inv" data-remember open>
+        <summary><svg class="icon" aria-hidden="true"><use href="#sliders"/></svg> Parámetros
+          <span id="params-summary" class="panel-summary"></span></summary>
+        <div class="settings-row">
+          <label class="toggle-switch">
+            <input type="checkbox" id="toggle-explainers-inv" checked>
+            Videos explicativos
+          </label>
 
-        <div class="now-playing" id="now-playing-inv" hidden>
-          <strong id="current-instance-name-inv">—</strong>
-          <span id="progress-label-inv"></span>
+          <div class="language-selector" id="language-selector-inv" role="group" aria-labelledby="lbl-idioma">
+            <span class="language-label" id="lbl-idioma">Idioma</span>
+            <button type="button" class="language-btn active" data-lang="es" aria-pressed="true">Español</button>
+            <button type="button" class="language-btn" data-lang="en" aria-pressed="false">English</button>
+          </div>
+
+          <div class="handedness-selector" id="handedness-selector-inv" role="group" aria-labelledby="lbl-lat">
+            <span class="handedness-label" id="lbl-lat">Lateralidad</span>
+            <button type="button" class="handedness-btn active" data-hand="diestro" aria-pressed="true">Diestro</button>
+            <button type="button" class="handedness-btn" data-hand="zurdo" aria-pressed="false">Zurdo</button>
+          </div>
         </div>
+      </details>
+      <section class="side-panel sequence-panel" aria-labelledby="h-secuencia">
+        <div class="sequence-header">
+          <h3 id="h-secuencia">Secuencia</h3>
+          <span class="sequence-total" id="sequence-total-duration-inv"></span>
+        </div>
+        <ol id="sequence-list-inv" class="sequence-list"></ol>
+        <p id="sequence-empty-hint-inv" class="hint seq-vacia">Configura una tarea a la derecha y agrégala.</p>
+        <p class="hint" id="preload-status-inv" aria-live="polite"></p>
+        <button id="btn-download-report" class="btn-secondary" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#download"/></svg>
+          Descargar reporte (.txt)</button>
+      </section>
+    </aside>
 
-        <div class="player-section" id="stage-container">
+    <!-- ===== Centro: lo que pasa ahora ===== -->
+    <section class="ns-left panel" aria-label="Reproducción">
+      <div class="now-bar" aria-live="polite">
+        <span class="sello" id="now-state" data-estado="apagado">Sin tareas</span>
+        <div class="now-main">
+          <strong id="now-placeholder">Configura una tarea y agrégala a la secuencia</strong>
+          <div id="now-playing-inv" hidden>
+            <strong id="current-instance-name-inv">—</strong>
+            <span id="progress-label-inv"></span>
+          </div>
+        </div>
+        <div class="now-clock" id="now-clock" aria-label="Tiempo del paradigma">–:––<small>de –:––</small></div>
+      </div>
+
+      <div class="ns-player-area">
+        <div class="ns-player-box" id="stage-container">
           <video id="video-player-inv" controls playsinline preload="auto" hidden></video>
           <img id="stage-image" class="stage-image" alt="Imagen de estímulo" hidden>
 
+          <div class="stage-empty" id="stage-empty">
+            <strong>Sin tareas en la secuencia</strong>
+          </div>
+
           <div class="rest-screen" id="rest-screen-inv" hidden>
-            <button id="btn-continue-next-inv" class="btn-rest-next">Siguiente tarea</button>
-            <button id="btn-start-task-inv" class="btn-rest-next" hidden>Continuar a la tarea</button>
+            <span class="rest-note" id="rest-note"></span>
+            <button id="btn-continue-next-inv" class="btn-rest-next">Siguiente tarea
+              <svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
+            <button id="btn-start-task-inv" class="btn-rest-next" hidden>Continuar a la tarea
+              <svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
           </div>
 
           <div class="custom-controls" id="custom-controls">
@@ -49,99 +103,94 @@
             </div>
           </div>
         </div>
-
-        <div class="task-nav-bar">
-          <button id="btn-prev-instance" class="btn-secondary" disabled title="Instancia anterior">⏮ Anterior</button>
-          <button id="btn-pause-images-nav" class="btn-secondary" disabled
-            title="Pausar/reanudar lo que está en pantalla (explicativo o imágenes). Atajo: barra espaciadora">▶</button>
-          <button id="btn-next-instance" class="btn-secondary" disabled title="Siguiente instancia">Siguiente
-            ⏭</button>
-        </div>
-
-        <div class="task-nav-bar">
-          <button id="btn-open-presenter" class="btn-secondary"
-            title="Abre una ventana sin controles para proyectar al paciente">🖥️ Pantalla del paciente</button>
-        </div>
-
       </div>
 
-      <!-- Panel derecho: constructor de instancias + secuencia -->
-      <div class="panel builder-panel">
-        <div class="settings-row">
-          <label class="toggle-switch">
-            <input type="checkbox" id="toggle-explainers-inv" checked>
-            Videos explicativos
-          </label>
-
-          <div class="language-selector" id="language-selector-inv">
-            <span class="language-label">Idioma:</span>
-            <button type="button" class="language-btn active" data-lang="es">Español</button>
-            <button type="button" class="language-btn" data-lang="en">English</button>
-          </div>
-
-          <div class="handedness-selector" id="handedness-selector-inv">
-            <span class="handedness-label">Lateralidad:</span>
-            <button type="button" class="handedness-btn active" data-hand="diestro">Diestro</button>
-            <button type="button" class="handedness-btn" data-hand="zurdo">Zurdo</button>
-          </div>
+      <div class="ns-controls">
+        <div class="ns-controls-group">
+          <button id="btn-prev-instance" class="btn-secondary" disabled aria-label="Tarea anterior">
+            <svg class="icon" aria-hidden="true"><use href="#prev"/></svg> Anterior</button>
+          <button id="btn-pause-images-nav" class="btn btn-play" disabled aria-keyshortcuts="Space"
+            title="Reproducir o pausar lo que está en pantalla (barra espaciadora)">
+            <svg class="icon" aria-hidden="true"><use href="#play"/></svg>
+            <span class="visually-hidden">Reproducir</span></button>
+          <button id="btn-next-instance" class="btn-secondary" disabled aria-label="Tarea siguiente">Siguiente
+            <svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
         </div>
-
-        <h3>Configurar tarea</h3>
-
-        <div class="tasks-dropdown">
-          <label for="task-select-inv" class="hint">Tarea base</label>
-          <select id="task-select-inv">
-            <option value="" disabled selected>-- Elige una tarea --</option>
-          </select>
-        </div>
-
-        <div class="params-grid" id="params-grid">
-          <div class="tasks-dropdown">
-            <label for="num-blocks-input" class="hint">Número de bloques (mín. 6)</label>
-            <input type="number" id="num-blocks-input" step="2" min="6" disabled>
-            <p class="hint" id="num-blocks-hint"></p>
-          </div>
-          <div class="tasks-dropdown">
-            <label for="block-duration-input" class="hint">Duración de cada bloque (segundos)</label>
-            <input type="number" id="block-duration-input" step="0.5" disabled>
-          </div>
-          <div class="tasks-dropdown">
-            <label for="stimuli-per-block-input" class="hint">Estímulos por bloque</label>
-            <input type="number" id="stimuli-per-block-input" step="1" min="1" disabled>
-            <p class="hint" id="stimuli-per-block-hint"></p>
-          </div>
-        </div>
-
-        <div class="mode-selector" id="repeat-mode-group">
-          <label class="toggle-switch">
-            <input type="checkbox" id="repeat-mode-random" disabled>
-            Aleatorizar (si faltan imágenes, mezclar en vez de repetir en orden)
-          </label>
-          <p class="hint" id="repeat-mode-hint">No aplica: hay suficientes imágenes para esta configuración.</p>
-        </div>
-
-        <ul class="task-list" id="preview-stats-list">
-          <li><span class="task-title">Tiempo por estímulo</span><span id="stat-stimulus-time"
-              class="task-duration">—</span></li>
-          <li><span class="task-title">Tiempo total de esta tarea</span><span id="stat-task-total-time"
-              class="task-duration">—</span></li>
-        </ul>
-
-        <button id="btn-add-instance" class="btn-primary" disabled>Agregar a la secuencia</button>
-
-        <h3>Secuencia de la sesión</h3>
-        <p class="sequence-total" id="sequence-total-duration-inv"></p>
-        <p class="hint" id="preload-status-inv"></p>
-        <button id="btn-download-report" class="btn-secondary" disabled>Descargar reporte de la sesión</button>
-        <ol id="sequence-list-inv" class="sequence-list"></ol>
-        <p id="sequence-empty-hint-inv" class="hint">Configura una tarea arriba y agrégala para armar la secuencia.</p>
+        <button id="btn-open-presenter" class="btn-secondary"
+          title="Abre una ventana sin controles para proyectar al paciente">
+          <svg class="icon" aria-hidden="true"><use href="#monitor"/></svg>
+          Pantalla del paciente <span id="presenter-state" class="sello presenter-state" data-estado="apagado">no abierta</span>
+        </button>
       </div>
+    </section>
 
-    </div>
-  </section>
+    <!-- ===== Derecha: configurar tareas y diseño FEAT ===== -->
+    <aside class="ns-right" aria-label="Configurar tareas">
+      <details class="side-panel" id="panel-config-inv" data-remember open>
+        <summary><svg class="icon" aria-hidden="true"><use href="#images"/></svg> Configurar tarea</summary>
+        <div class="builder-panel">
+          <div class="tasks-dropdown">
+            <label for="task-select-inv" class="field-label">Tarea base</label>
+            <select id="task-select-inv">
+              <option value="" disabled selected>Elige una tarea</option>
+            </select>
+          </div>
+
+          <div class="params-grid" id="params-grid">
+            <div class="tasks-dropdown">
+              <label for="num-blocks-input" class="field-label">Bloques</label>
+              <input type="number" id="num-blocks-input" step="2" min="6" placeholder="n.º" disabled aria-describedby="num-blocks-hint">
+            </div>
+            <div class="tasks-dropdown">
+              <label for="block-duration-input" class="field-label">Segundos / bloque</label>
+              <input type="number" id="block-duration-input" step="0.5" min="0.5" placeholder="s" disabled>
+            </div>
+            <div class="tasks-dropdown">
+              <label for="stimuli-per-block-input" class="field-label">Estímulos / bloque</label>
+              <input type="number" id="stimuli-per-block-input" step="1" min="1" placeholder="n.º" disabled
+                aria-describedby="stimuli-per-block-hint">
+            </div>
+          </div>
+          <p class="hint" id="num-blocks-hint"></p>
+          <p class="hint" id="stimuli-per-block-hint"></p>
+
+          <div class="mode-selector" id="repeat-mode-group">
+            <label class="toggle-switch">
+              <input type="checkbox" id="repeat-mode-random" disabled>
+              Aleatorizar el orden de las imágenes
+            </label>
+            <p class="hint" id="repeat-mode-hint"></p>
+          </div>
+
+          <ul class="task-list" id="preview-stats-list">
+            <li><span class="task-title">Tiempo por estímulo</span><span id="stat-stimulus-time"
+                class="task-duration">—</span></li>
+            <li><span class="task-title">Tiempo total de esta tarea</span><span id="stat-task-total-time"
+                class="task-duration">—</span></li>
+          </ul>
+
+          <p class="field-error" id="params-error" role="alert"></p>
+
+          <button id="btn-add-instance" class="btn-primary" disabled>
+            <svg class="icon" aria-hidden="true"><use href="#plus"/></svg>
+            Agregar a la secuencia</button>
+        </div>
+      </details>
+
+      <details class="side-panel" id="panel-fsf" data-remember>
+        <summary><svg class="icon" aria-hidden="true"><use href="#download"/></svg> Diseño FEAT (.fsf)
+          <span class="panel-summary" id="fsf-summary"></span></summary>
+        <div id="fsf-panel"></div>
+      </details>
+    </aside>
+
+  </main>
 
   <script src="js/video-cache.js"></script>
+  <script src="js/ui.js"></script>
   <script src="js/investigacion.js"></script>
+  <script src="js/fsf.js"></script>
+  <script src="js/fsf-panel.js"></script>
 </body>
 
 </html>

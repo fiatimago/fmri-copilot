@@ -42,9 +42,12 @@ const btnPauseNav = document.getElementById("btn-pause-nav");
 const btnDownloadReport = document.getElementById("btn-download-report");
 const btnOpenPresenter = document.getElementById("btn-open-presenter");
 const presenterState = document.getElementById("presenter-state");
+const nowState = document.getElementById("now-state");
+const nowClock = document.getElementById("now-clock");
+const stageEmpty = document.getElementById("stage-empty");
+const restNote = document.getElementById("rest-note");
 
 const panelGuion = document.getElementById("panel-guion");
-const guionTabs = document.querySelectorAll(".guion-tab");
 const guionBody = document.getElementById("guion-body");
 const panelActivaciones = document.getElementById("panel-activaciones");
 const activacionesBody = document.getElementById("activaciones-body");
@@ -91,7 +94,7 @@ const MODALITIES = [
   { id: "visual", label: "Visuales" },
   { id: "auditiva", label: "Auditivas · para pacientes que no pueden ver" },
 ];
-const MODALITY_ICON = { visual: "", auditiva: "🎧" };
+const MODALITY_ICON = { visual: "", auditiva: UI.icon("headphones") };
 
 function taskModality(taskId) {
   const meta = taskMeta(taskId);
@@ -173,7 +176,6 @@ let lastPresenterContact = 0; // última vez que la pantalla del paciente respon
 
 btnOpenPresenter.addEventListener("click", () => {
   window.open("pantalla.html?canal=sesion", "fmri-pantalla-paciente-sesion", "width=1280,height=720");
-  btnOpenPresenter.blur();
 });
 
 function postToPresenter(msg) {
@@ -204,8 +206,7 @@ if (presenterChannel) {
 // paciente cada 2 s; si no responde en 5 s, se considera cerrada.
 function updatePresenterIndicator() {
   const connected = Date.now() - lastPresenterContact < 5000;
-  presenterState.textContent = connected ? "conectada" : "no abierta";
-  presenterState.classList.toggle("on", connected);
+  UI.setSello(presenterState, connected ? "ok" : "apagado", connected ? "conectada" : "no abierta");
 }
 setInterval(() => {
   postToPresenter({ type: "ping" });
@@ -400,19 +401,53 @@ btnDownloadReport.addEventListener("click", () => {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
-  btnDownloadReport.blur();
 });
 
 // ================== BOTÓN PAUSA / REANUDAR ==================
 btnPauseNav.addEventListener("click", () => {
   if (currentVideoPath && restScreen.hidden) togglePlayPause();
-  btnPauseNav.blur(); // evita que la barra espaciadora "haga clic" sobre el botón y pause dos veces
 });
 
 function updatePauseButtonState() {
   btnPauseNav.disabled = !currentVideoPath || !restScreen.hidden;
-  btnPauseNav.textContent = isVideoPlaying() ? "⏸" : "▶";
+  const playing = isVideoPlaying();
+  btnPauseNav.innerHTML = UI.icon(playing ? "pause" : "play") +
+    `<span class="visually-hidden">${playing ? "Pausar" : "Reproducir"}</span>`;
+  updateStatusStrip();
 }
+
+// ================== FRANJA DE ESTADO (sello + reloj) ==================
+// Dice de un vistazo qué pasa: sin tareas, lista, en curso, pausada, en
+// espera (pantalla negra antes de la tarea) o completa; y el tiempo del video.
+function updateStatusStrip() {
+  const inst = currentInstance();
+  stageEmpty.hidden = sequence.length > 0;
+  if (!inst) {
+    UI.setSello(nowState, "apagado", "Sin tareas");
+  } else if (!restScreen.hidden) {
+    if (!btnStartTask.hidden) UI.setSello(nowState, "espera", "En espera", true);
+    else UI.setSello(nowState, "ok", "Completa");
+  } else if (isVideoPlaying()) {
+    UI.setSello(nowState, "curso", "En curso", true);
+  } else if (currentVideoPath && player.currentTime > 0) {
+    UI.setSello(nowState, "pausa", "Pausada", true);
+  } else if (currentVideoPath) {
+    UI.setSello(nowState, "info", "Lista");
+  } else {
+    UI.setSello(nowState, "error", "Sin video");
+  }
+  updateClock();
+}
+
+function updateClock() {
+  const hasVideo = !!currentVideoPath && restScreen.hidden;
+  const cur = hasVideo ? player.currentTime : NaN;
+  const dur = hasVideo && Number.isFinite(player.duration) ? player.duration : NaN;
+  nowClock.innerHTML = `${UI.clock(cur)} <small>de ${UI.clock(dur)}</small>`;
+}
+
+player.addEventListener("timeupdate", updateClock);
+player.addEventListener("loadedmetadata", updateClock);
 
 // ================== UTILIDADES ==================
 function secondsToDuration(totalSeconds) {
@@ -527,9 +562,9 @@ function instancePreloadState(inst) {
 }
 
 const PRELOAD_TEXT = {
-  ready: "✓ sin conexión",
-  error: "⚠ se usará internet",
-  waiting: "en espera",
+  ready: "",
+  error: "no se descargó: se usará internet",
+  waiting: "en espera de descarga",
 };
 
 function refreshPreloadStatus() {
@@ -537,8 +572,8 @@ function refreshPreloadStatus() {
     const el = sequenceList.querySelector(`.sequence-item[data-instance-id="${inst.id}"] .preload-state`);
     if (!el) return;
     const st = instancePreloadState(inst);
-    el.textContent = st.state === "downloading" ? `⏳ ${Math.round(st.progress * 100)}%`
-      : st.state === "unavailable" ? `⚠ ${unavailableReason(inst.taskId)}`
+    el.textContent = st.state === "downloading" ? `descargando ${Math.round(st.progress * 100)} %`
+      : st.state === "unavailable" ? unavailableReason(inst.taskId)
       : PRELOAD_TEXT[st.state];
     el.dataset.state = st.state === "unavailable" ? "error" : st.state;
   });
@@ -549,7 +584,7 @@ function refreshPreloadStatus() {
   const all = [...new Set(sequence.flatMap(videosNeededFor))];
   const ready = all.filter((src) => VideoCache.getState(src)?.status === "ready").length;
   preloadStatus.textContent = ready === all.length
-    ? "✓ Todos los videos de la secuencia están descargados."
+    ? "Videos listos sin conexión."
     : `Descargando videos: ${ready}/${all.length} listos.`;
 }
 
@@ -576,7 +611,7 @@ fetch("data/tasks.json")
     renderGuion();
   })
   .catch((err) => {
-    addTaskButtons.innerHTML = '<p class="hint">⚠ No se pudo cargar el catálogo de tareas.</p>';
+    addTaskButtons.innerHTML = '<p class="field-error">No se pudo cargar el catálogo de tareas (data/tasks.json). Recarga la página.</p>';
     console.error("Error cargando tasks.json:", err);
   });
 
@@ -600,7 +635,7 @@ document.querySelectorAll("details[data-remember]").forEach((panel) => {
 // recarga la tarea actual si está en pausa (nunca interrumpe una que suena).
 function updateParamsSummary() {
   paramsSummary.textContent =
-    `${language.toUpperCase()} · ${HANDEDNESS_LABEL[handedness]} · Explicativos ${explainersEnabled ? "✓" : "✗"}`;
+    `${language.toUpperCase()} · ${HANDEDNESS_LABEL[handedness]} · ${explainersEnabled ? "con" : "sin"} explicativos`;
 }
 
 function onSettingsChanged() {
@@ -621,8 +656,7 @@ toggleExplainers.addEventListener("change", () => {
 handednessButtons.forEach((btn) => {
   btn.addEventListener("click", () => {
     handedness = btn.dataset.hand;
-    handednessButtons.forEach((b) => b.classList.toggle("active", b === btn));
-    btn.blur();
+    UI.setPressed(handednessButtons, btn);
     onSettingsChanged();
   });
 });
@@ -630,8 +664,7 @@ handednessButtons.forEach((btn) => {
 languageButtons.forEach((btn) => {
   btn.addEventListener("click", () => {
     language = btn.dataset.lang;
-    languageButtons.forEach((b) => b.classList.toggle("active", b === btn));
-    btn.blur();
+    UI.setPressed(languageButtons, btn);
     onSettingsChanged();
   });
 });
@@ -661,14 +694,11 @@ function renderAddButtons() {
       btn.dataset.taskId = task.id;
       btn.disabled = !!reason;
       btn.draggable = !reason;
-      btn.textContent = `+ ${task.shortTitle || task.title}`;
+      btn.innerHTML = `${UI.icon("plus")}${escapeHtml(task.shortTitle || task.title)}`;
       btn.title = reason
         ? `«${task.title}»: ${reason}`
         : `Agregar «${task.title}» a la secuencia (se puede repetir)`;
-      btn.addEventListener("click", () => {
-        addInstance(task.id);
-        btn.blur();
-      });
+      btn.addEventListener("click", () => addInstance(task.id));
       btn.addEventListener("dragstart", (e) => {
         e.dataTransfer.setData("text/plain", JSON.stringify({ type: "new", taskId: task.id }));
       });
@@ -692,8 +722,23 @@ function addInstance(taskId, beforeId = null) {
 
 function removeInstance(id) {
   if (isInstanceCurrentlyPlaying(id)) return;
+  const index = sequence.findIndex((i) => i.id === id);
+  const removed = sequence[index];
+  if (!removed) return;
+  const label = instanceLabel(removed);
   sequence = sequence.filter((i) => i.id !== id);
   onSequenceChanged();
+  // Quitar no se confirma: se puede deshacer unos segundos.
+  UI.toast(`Se quitó «${label}» de la secuencia.`, {
+    action: {
+      label: "Deshacer",
+      onClick: () => {
+        if (instanceById(removed.id)) return;
+        sequence.splice(Math.min(index, sequence.length), 0, removed);
+        onSequenceChanged();
+      },
+    },
+  });
 }
 
 function moveInstance(id, direction) {
@@ -728,6 +773,7 @@ function toggleInstanceExplainer(id) {
 
 // ================== SECUENCIA: DIBUJO, ORDEN Y ARRASTRE ==================
 function renderSequence() {
+  const focusKey = UI.captureFocus(sequenceList);
   sequenceList.innerHTML = "";
   sequence.forEach((inst, index) => {
     const meta = taskMeta(inst.taskId);
@@ -745,46 +791,53 @@ function renderSequence() {
     li.draggable = !locked;
     li.dataset.instanceId = inst.id;
 
-    const status = isCurrent ? "▶" : done ? "✓" : "";
-    const statusTitle = isCurrent ? "Tarea cargada" : done ? "Completada" : "";
+    const status = isCurrent ? UI.icon("play") : done ? UI.icon("check") : `${index + 1}`;
+    const statusTitle = isCurrent ? "Tarea cargada" : done ? "Completada" : `Posición ${index + 1}`;
+    const name = escapeHtml(instanceLabel(inst, true));
 
     let handHtml = "";
     if (meta && meta.manoSeleccionable) {
       handHtml = `<span class="hand-toggle" title="Mano con la que se hace la tarea">${
         ["derecha", "izquierda"].map((h) =>
-          `<button type="button" class="hand-btn${inst.hand === h ? " active" : ""}" data-hand="${h}"${locked ? " disabled" : ""}>${HAND_SHORT[h]}</button>`
+          `<button type="button" class="hand-btn${inst.hand === h ? " active" : ""}" data-hand="${h}" data-focus-key="${inst.id}:hand-${h}" aria-pressed="${inst.hand === h}" aria-label="Mano ${h} en ${name}"${locked ? " disabled" : ""}>${HAND_SHORT[h]}</button>`
         ).join("")}</span>`;
     }
 
     let explainerHtml = "";
     if (explainersEnabled && def.explainerVideo) {
-      explainerHtml = `<button type="button" class="expl-toggle${inst.explainer ? " on" : ""}"${locked ? " disabled" : ""}
-        title="${inst.explainer ? "Con video explicativo (clic para quitarlo)" : "Sin video explicativo (clic para agregarlo)"}">🎬</button>`;
+      explainerHtml = `<button type="button" class="expl-toggle${inst.explainer ? " on" : ""}" data-focus-key="${inst.id}:expl" aria-pressed="${inst.explainer}"${locked ? " disabled" : ""}
+        title="${inst.explainer ? "Con video explicativo (clic para quitarlo)" : "Sin video explicativo (clic para agregarlo)"}">${UI.icon("film")}Explicativo</button>`;
     }
 
     li.innerHTML = `
       <span class="seq-status" title="${statusTitle}">${status}</span>
-      <span class="drag-handle">⠿</span>
       <div class="seq-main">
-        <div class="seq-title">${index + 1}. ${MODALITY_ICON[taskModality(inst.taskId)] ? `<span class="modality-badge" title="Tarea auditiva">${MODALITY_ICON[taskModality(inst.taskId)]}</span> ` : ""}${escapeHtml(instanceLabel(inst, true))}</div>
+        <div class="seq-title">${MODALITY_ICON[taskModality(inst.taskId)] ? `<span class="modality-badge" title="Tarea auditiva">${MODALITY_ICON[taskModality(inst.taskId)]}<span class="visually-hidden">Auditiva:</span></span> ` : ""}${name}</div>
         <div class="seq-meta">${handHtml}${explainerHtml}<small class="preload-state"></small></div>
       </div>
       <span class="task-duration" title="${dur.tooltip}">${dur.text}</span>
-      <div class="move-buttons">
-        <button class="btn-move btn-move-up" type="button" title="Subir"${locked || index === 0 ? " disabled" : ""}>▲</button>
-        <button class="btn-move btn-move-down" type="button" title="Bajar"${locked || index === sequence.length - 1 ? " disabled" : ""}>▼</button>
+      <div class="seq-acciones">
+        <button class="btn-move btn-move-up" type="button" data-focus-key="${inst.id}:up" aria-label="Subir ${name}" title="Subir"${locked || index === 0 ? " disabled" : ""}>${UI.icon("up")}</button>
+        <button class="btn-move btn-move-down" type="button" data-focus-key="${inst.id}:down" aria-label="Bajar ${name}" title="Bajar"${locked || index === sequence.length - 1 ? " disabled" : ""}>${UI.icon("down")}</button>
+        <button class="task-action-btn btn-remove" type="button" data-focus-key="${inst.id}:remove" aria-label="Quitar ${name}" title="Quitar"${locked ? " disabled" : ""}>${UI.icon("close")}</button>
       </div>
-      <button class="task-action-btn btn-remove" type="button" title="Quitar"${locked ? " disabled" : ""}>✕</button>
     `;
 
     li.querySelector(".btn-move-up").addEventListener("click", () => moveInstance(inst.id, -1));
     li.querySelector(".btn-move-down").addEventListener("click", () => moveInstance(inst.id, 1));
-    li.querySelector(".btn-remove").addEventListener("click", () => removeInstance(inst.id));
+    li.querySelector(".btn-remove").addEventListener("click", (e) => {
+      const viaKeyboard = e.detail === 0;
+      const neighbour = sequence[index + 1] || sequence[index - 1];
+      removeInstance(inst.id);
+      // Con teclado, el foco pasa al "Quitar" de la fila vecina (o al primer botón de agregar):
+      // nunca queda en la página, donde el siguiente Espacio arrancaría la tarea.
+      if (viaKeyboard) {
+        const next = neighbour && sequenceList.querySelector(`[data-focus-key="${neighbour.id}:remove"]:not(:disabled)`);
+        (next || addTaskButtons.querySelector("button:not(:disabled)") || btnDownloadReport).focus();
+      }
+    });
     li.querySelectorAll(".hand-btn").forEach((b) =>
-      b.addEventListener("click", () => {
-        setInstanceHand(inst.id, b.dataset.hand);
-        b.blur();
-      })
+      b.addEventListener("click", () => setInstanceHand(inst.id, b.dataset.hand))
     );
     const expl = li.querySelector(".expl-toggle");
     if (expl) expl.addEventListener("click", () => toggleInstanceExplainer(inst.id));
@@ -806,6 +859,7 @@ function renderSequence() {
   sequenceEmptyHint.hidden = sequence.length > 0;
   refreshPreloadStatus();
   updateSequenceTotalLabel();
+  UI.restoreFocus(sequenceList, focusKey);
 }
 
 function refreshSequenceDurations() {
@@ -891,6 +945,7 @@ function updateNowBar() {
   if (!inst) {
     nowTitle.textContent = "Agrega una tarea para empezar";
     nowDetail.textContent = "";
+    updateStatusStrip();
     return;
   }
   const index = sequence.indexOf(inst);
@@ -898,41 +953,25 @@ function updateNowBar() {
   if (inst.hand) parts.push(`mano ${inst.hand.toUpperCase()}`);
   parts.push(currentSegment === "explainer" ? "Video explicativo" : "Tarea");
   parts.push(`(${index + 1}/${sequence.length})`);
-  if (taskModality(inst.taskId) === "auditiva") parts.unshift("🎧 auditiva");
+  if (taskModality(inst.taskId) === "auditiva") parts.unshift("auditiva");
   const reason = unavailableReason(inst.taskId);
-  if (reason) parts.push(`⚠ ${reason}`);
+  if (reason) parts.push(reason);
+  parts.push(!restScreen.hidden || !currentVideoPath ? "el paciente ve: negro" : "el paciente ve: video");
   nowTitle.textContent = instanceLabel(inst);
   nowDetail.textContent = parts.join(" · ");
+  updateStatusStrip();
 }
 
 // ================== GUION ==================
-// Pestañas "Entrevista" y "Tarea actual". El texto sale de la guía de
-// entrevista (ver guion.js). No hay guion en inglés: en English el panel se oculta.
-let guionTab = "entrevista";
-
-guionTabs.forEach((tab) => {
-  tab.addEventListener("click", () => {
-    guionTab = tab.dataset.tab;
-    tab.blur();
-    renderGuion();
-  });
-});
-
+// Texto de la tarea cargada, leído de la guía de entrevista (ver guion.js).
+// No hay guion en inglés: en English el panel se oculta.
 function renderGuion() {
   panelGuion.hidden = language !== "es";
   if (panelGuion.hidden) return;
 
-  guionTabs.forEach((t) => t.classList.toggle("active", t.dataset.tab === guionTab));
-
-  if (guionTab === "entrevista") {
-    guionBody.innerHTML = Guion.entrevista().html;
-    panelActivaciones.hidden = true;
-    return;
-  }
-
   const inst = currentInstance();
   if (!inst) {
-    guionBody.innerHTML = '<p class="hint">Agrega una tarea a la secuencia para ver su guion.</p>';
+    guionBody.innerHTML = '<p class="hint">Aquí aparece el guion de la tarea cargada.</p>';
     panelActivaciones.hidden = true;
     return;
   }
@@ -968,7 +1007,6 @@ function unloadVideo() {
 // ================== CARGA DE UNA INSTANCIA (con o sin explicativo) ==================
 function loadInstance(id) {
   closeLogEntry(false); // si algo estaba a medias, queda registrado como interrumpido
-  const changed = id !== currentId;
   currentId = id;
   restScreen.hidden = true;
   btnStartTask.hidden = true;
@@ -980,9 +1018,6 @@ function loadInstance(id) {
 
   clearInterval(presenterSyncInterval);
   postToPresenter(currentVideoPath ? { type: "show-video", src: currentVideoPath } : { type: "show-blank" });
-
-  // Ya en plena sesión, al cambiar de tarea el guion salta a "Tarea actual".
-  if (changed && sessionLog.length > 0) guionTab = "tarea";
 
   renderSequence();
   updateNowBar();
@@ -1006,17 +1041,14 @@ function loadRelative(offset) {
 
 btnPrevTask.addEventListener("click", () => {
   loadRelative(-1);
-  btnPrevTask.blur();
 });
 
 btnNextTask.addEventListener("click", () => {
   loadRelative(1);
-  btnNextTask.blur();
 });
 
 btnContinueNext.addEventListener("click", () => {
   loadRelative(1);
-  btnContinueNext.blur();
 });
 
 // ================== EVENTOS DEL REPRODUCTOR ==================
@@ -1071,7 +1103,8 @@ player.addEventListener("error", () => {
   if (!currentVideoPath) return;
   const code = player.error ? player.error.code : "?";
   console.error("Error del reproductor:", currentVideoPath, player.error);
-  nowDetail.textContent = `⚠ No se pudo reproducir ${fileName(currentVideoPath)} (código ${code})`;
+  nowDetail.textContent = `No se pudo reproducir ${fileName(currentVideoPath)} (código ${code}). Revisa que el archivo exista en docs/videos/.`;
+  UI.setSello(nowState, "error", "Error", true);
 });
 
 function showRestScreen() {
@@ -1079,9 +1112,13 @@ function showRestScreen() {
   const isLast = index === -1 || index >= sequence.length - 1;
   btnContinueNext.hidden = isLast;
   btnStartTask.hidden = true;
+  restNote.textContent = isLast
+    ? "Secuencia terminada. Descarga el reporte antes de cerrar la página."
+    : "Tarea terminada. El paciente ve la pantalla en negro. Enter o el botón para seguir.";
   restScreen.hidden = false;
   postToPresenter({ type: "show-blank" });
   updatePauseButtonState();
+  updateNowBar();
 }
 
 // Pantalla negra entre el video explicativo y la tarea. "Continuar a la
@@ -1090,9 +1127,11 @@ function showRestScreen() {
 function showPauseBeforeTask() {
   btnContinueNext.hidden = true;
   btnStartTask.hidden = false;
+  restNote.textContent = "Explicativo terminado. El paciente ve la pantalla en negro. La tarea queda en pausa hasta pulsar reproducir.";
   restScreen.hidden = false;
   postToPresenter({ type: "show-blank" });
   updatePauseButtonState();
+  updateNowBar();
 }
 
 btnStartTask.addEventListener("click", () => {
@@ -1104,7 +1143,7 @@ btnStartTask.addEventListener("click", () => {
   setVideo(def.video);
   postToPresenter(def.video ? { type: "show-video", src: def.video } : { type: "show-blank" });
   updatePauseButtonState();
-  btnStartTask.blur();
+  updateNowBar();
 });
 
 // ================== ATAJO DE BARRA ESPACIADORA ==================
@@ -1113,24 +1152,47 @@ function togglePlayPause() {
   else player.play().catch((err) => console.error("No se pudo reproducir:", err));
 }
 
+// Un control enfocado con el TECLADO usa su propia tecla (Espacio pulsa el
+// botón enfocado, como en cualquier página). Los clics con el ratón no dejan
+// el foco en el control, así que la barra espaciadora vuelve a controlar la
+// reproducción apenas se suelta el ratón.
+const FOCUSABLE_CONTROL = "button, a[href], input, select, textarea, summary, [role='tab']";
+
+document.addEventListener("click", (event) => {
+  const control = event.target.closest && event.target.closest(FOCUSABLE_CONTROL);
+  if (control && event.detail > 0) control.blur();
+});
+
+function focusIsOnControl() {
+  const a = document.activeElement;
+  return !!a && a !== document.body && a.matches(FOCUSABLE_CONTROL);
+}
+
 document.addEventListener("keydown", (event) => {
   if (event.code !== "Space" || !currentVideoPath) return;
   // En las pantallas negras (pausa antes de la tarea / descanso) la barra
-  // espaciadora no hace nada: se avanza solo con los botones.
+  // espaciadora no hace nada: se avanza solo con los botones (o Enter).
   if (!restScreen.hidden) return;
   // Si el foco está en el reproductor, el navegador ya pausa/reproduce solo.
   if (document.activeElement === player) return;
-  const tag = document.activeElement.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA") return;
-  // En los paneles plegables, la barra espaciadora abre/cierra el panel.
-  if (tag === "SUMMARY") return;
+  if (focusIsOnControl()) return;
   event.preventDefault();
   togglePlayPause();
+});
+
+// Enter en una pantalla negra pulsa su botón ("Continuar a la tarea" o "Siguiente tarea").
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.repeat || restScreen.hidden || focusIsOnControl()) return;
+  const target = !btnStartTask.hidden ? btnStartTask : !btnContinueNext.hidden ? btnContinueNext : null;
+  if (!target) return;
+  event.preventDefault();
+  target.click();
 });
 
 // Estado inicial de la pantalla.
 renderSequence();
 updateNowBar();
+updatePauseButtonState();
 
 // ================== PROTECCIÓN DE LA SESIÓN AL CAMBIAR DE PÁGINA ==================
 // Cada sección del sitio es una página aparte: salir de esta (clic en la

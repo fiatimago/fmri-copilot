@@ -30,5 +30,13 @@
     "archivo": "procesamiento_fmri.md",
     "version": "v2",
     "fecha": "2026-10"
+  },
+  {
+    "id": "procesamiento-auto",
+    "grupo": "Después del estudio",
+    "titulo": "Procesamiento automático (motor local)",
+    "archivo": "procesamiento_automatico.md",
+    "version": "v1",
+    "fecha": "2026-12"
   }
 ]

@@ -6,7 +6,6 @@
 // guía, el guion de Nueva sesión se actualiza solo.
 //
 // Cómo se encuentra cada parte en la guía:
-//   - "## Entrevista ..."            → pestaña Entrevista.
 //   - "## Paradigma motor unilateral (100x20)", etc. → guion de cada tarea.
 //     En tasks.json, guion.seccion dice con qué texto empieza el título.
 //   - "### Versión paciente diestro/zurdo" (MENV) → se muestra solo la que
@@ -161,14 +160,6 @@ const Guion = (() => {
     return { ok: true };
   }
 
-  function entrevista() {
-    const st = status();
-    if (!st.ok) return { html: `<p class="hint">${escapeHtml(st.message)}</p>` };
-    const sec = findSection("Entrevista");
-    if (!sec) return { html: '<p class="hint">La guía no tiene una sección "Entrevista".</p>' };
-    return { html: render(splitActivaciones(sec.lines).guion) };
-  }
-
   // cfg: guion de tasks.json · opts: { handedness, hand }
   function forTask(cfg, opts) {
     const st = status();
@@ -195,5 +186,5 @@ const Guion = (() => {
     return { html: render(lines), activacionesHtml: render(parts.activaciones) };
   }
 
-  return { load, entrevista, forTask };
+  return { load, forTask };
 })();

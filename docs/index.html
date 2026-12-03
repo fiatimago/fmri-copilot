@@ -4,39 +4,93 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
   <title>fMRI Copilot</title>
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/png" href="assets/favicon-64.png">
   <link rel="stylesheet" href="css/style.css">
 </head>
 
-<body>
+<body data-modo="inicio">
+  <script src="js/icons.js"></script>
 
-  <nav class="navbar">
+  <nav class="navbar" aria-label="Principal">
     <div class="nav-left">
-      <a href="index.html" class="nav-brand">
-        <img src="assets/logo.png" alt="Logo de fMRI Copilot" class="nav-logo">
-        fMRI Copilot
+      <a href="index.html" class="nav-brand" aria-current="page">
+        <img src="assets/logo-128.png" alt="" class="nav-logo" width="28" height="28">
+        <span class="nav-brand-text">fMRI Copilot</span>
       </a>
-      <a href="nueva-sesion.html" class="nav-link">Nueva sesión</a>
+      <a href="nueva-sesion.html" class="nav-link">Sesión clínica</a>
       <a href="investigacion.html" class="nav-link">Investigación</a>
+      <a href="procesamiento.html" class="nav-link">Procesamiento</a>
       <a href="guias.html" class="nav-link">Guías</a>
     </div>
   </nav>
 
-  <section class="view">
-    <div class="hero">
-      <h1>fMRI Copilot</h1>
-      <p>
-        Esta herramienta permite organizar y reproducir, desde el computador de la sala de control
-        del resonador, los videos de los paradigmas que el paciente debe realizar durante un estudio
-        de resonancia magnética funcional. Selecciona las tareas que va a incluir la sesión, ordénalas
-        arrastrándolas, y reprodúcelas con controles diseñados para uso clínico en tiempo real.
-      </p>
-      <a href="nueva-sesion.html" class="btn-primary" style="text-decoration:none; display:inline-block;">Iniciar una
-        sesión</a>
-    </div>
-  </section>
+  <main class="inicio">
+    <header class="inicio-head">
+      <img src="assets/logo-128.png" alt="" class="inicio-logo" width="72" height="72">
+      <div>
+        <h1>fMRI Copilot</h1>
+        <p>Presenta los paradigmas al paciente desde la sala de control, deja registro de lo que pasó en
+          cada tarea y procesa el estudio en este mismo equipo.</p>
+        <div class="inicio-estado">
+          <span class="sello" data-estado="apagado" id="version-sello">Versión —</span>
+          <span>No es dispositivo médico ni software de diagnóstico.</span>
+        </div>
+      </div>
+    </header>
 
+    <ul class="modos">
+      <li>
+        <a class="modo" href="nueva-sesion.html">
+          <svg class="icon" aria-hidden="true"><use href="#film"/></svg>
+          <span class="modo-nombre">Sesión clínica</span>
+          <span class="modo-desc">Secuencia de paradigmas en video, con explicativos, guion al paciente, tareas
+            auditivas y reporte de la sesión.</span>
+          <span class="modo-ir" aria-hidden="true"><svg class="icon"><use href="#arrow"/></svg></span>
+        </a>
+      </li>
+      <li>
+        <a class="modo" href="investigacion.html">
+          <svg class="icon" aria-hidden="true"><use href="#images"/></svg>
+          <span class="modo-nombre">Investigación</span>
+          <span class="modo-desc">Paradigmas por imágenes con bloques, duración y estímulos configurables. Genera el
+            diseño FEAT (.fsf) de cada tarea.</span>
+          <span class="modo-ir" aria-hidden="true"><svg class="icon"><use href="#arrow"/></svg></span>
+        </a>
+      </li>
+      <li>
+        <a class="modo" href="procesamiento.html">
+          <svg class="icon" aria-hidden="true"><use href="#cpu"/></svg>
+          <span class="modo-nombre">Procesamiento</span>
+          <span class="modo-desc">Arrastra el estudio y corre FEAT (o fMRIPrep + FEAT) con el motor local. Los
+            datos no salen del equipo.</span>
+          <span class="modo-ir" aria-hidden="true"><svg class="icon"><use href="#arrow"/></svg></span>
+        </a>
+      </li>
+      <li>
+        <a class="modo" href="guias.html">
+          <svg class="icon" aria-hidden="true"><use href="#book"/></svg>
+          <span class="modo-nombre">Guías</span>
+          <span class="modo-desc">Instalación del entorno, entrevista y guion, validación en el equipo y
+            procesamiento.</span>
+          <span class="modo-ir" aria-hidden="true"><svg class="icon"><use href="#arrow"/></svg></span>
+        </a>
+      </li>
+    </ul>
+
+    <footer class="inicio-pie">
+      <span>Atajo en las consolas: <kbd>Espacio</kbd> reproduce o pausa.</span>
+      <span>Descarga el reporte antes de cerrar la página: el registro solo vive mientras está abierta.</span>
+    </footer>
+  </main>
+
+  <script>
+    fetch('version.json', { cache: 'no-cache' })
+      .then((r) => r.json())
+      .then((v) => { document.getElementById('version-sello').textContent = 'Versión ' + v.version; })
+      .catch(() => {});
+  </script>
 </body>
 
 </html>

@@ -2,120 +2,139 @@
 <html lang="es">
 
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Nueva sesión — fMRI Copilot</title>
-    <link rel="icon" type="image/png" href="assets/logo.png">
-    <link rel="stylesheet" href="css/style.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sesión clínica — fMRI Copilot</title>
+  <link rel="icon" type="image/png" href="assets/favicon-64.png">
+  <meta name="color-scheme" content="dark">
+  <link rel="stylesheet" href="css/style.css">
 </head>
 
-<body class="ns-page">
+<body class="ns-page" data-modo="sesion">
+  <script src="js/icons.js"></script>
 
-    <nav class="navbar">
-        <div class="nav-left">
-            <a href="index.html" class="nav-brand">
-                <img src="assets/logo.png" alt="Logo de fMRI Copilot" class="nav-logo">
-                fMRI Copilot
-            </a>
-            <a href="nueva-sesion.html" class="nav-link active">Nueva sesión</a>
-            <a href="investigacion.html" class="nav-link">Investigación</a>
-            <a href="guias.html" class="nav-link">Guías</a>
+  <nav class="navbar" aria-label="Principal">
+    <div class="nav-left">
+      <a href="index.html" class="nav-brand">
+        <img src="assets/logo-128.png" alt="" class="nav-logo" width="28" height="28">
+        <span class="nav-brand-text">fMRI Copilot</span>
+      </a>
+      <a href="nueva-sesion.html" class="nav-link active" aria-current="page">Sesión clínica</a>
+      <a href="investigacion.html" class="nav-link">Investigación</a>
+      <a href="procesamiento.html" class="nav-link">Procesamiento</a>
+      <a href="guias.html" class="nav-link">Guías</a>
+    </div>
+  </nav>
+
+  <main class="ns-layout">
+
+    <!-- ===== Izquierda: parámetros y secuencia ===== -->
+    <aside class="ns-seq" aria-label="Parámetros y secuencia">
+      <details class="side-panel" id="panel-params" data-remember open>
+        <summary><svg class="icon" aria-hidden="true"><use href="#sliders"/></svg> Parámetros
+          <span id="params-summary" class="panel-summary"></span></summary>
+        <div class="settings-row">
+          <label class="toggle-switch">
+            <input type="checkbox" id="toggle-explainers" checked>
+            Videos explicativos
+          </label>
+
+          <div class="language-selector" id="language-selector" role="group" aria-labelledby="lbl-idioma">
+            <span class="language-label" id="lbl-idioma">Idioma</span>
+            <button type="button" class="language-btn active" data-lang="es" aria-pressed="true">Español</button>
+            <button type="button" class="language-btn" data-lang="en" aria-pressed="false">English</button>
+          </div>
+
+          <div class="handedness-selector" id="handedness-selector" role="group" aria-labelledby="lbl-lat">
+            <span class="handedness-label" id="lbl-lat">Lateralidad</span>
+            <button type="button" class="handedness-btn active" data-hand="diestro" aria-pressed="true">Diestro</button>
+            <button type="button" class="handedness-btn" data-hand="zurdo" aria-pressed="false">Zurdo</button>
+          </div>
         </div>
-    </nav>
+      </details>
+      <section class="side-panel sequence-panel" aria-labelledby="h-secuencia">
+        <div class="sequence-header">
+          <h3 id="h-secuencia">Secuencia <span id="sequence-count"></span></h3>
+          <span class="sequence-total" id="sequence-total-duration"></span>
+        </div>
+        <ol id="sequence-list" class="sequence-list"></ol>
+        <p id="sequence-empty-hint" class="hint seq-vacia">Agrega tareas desde la lista de abajo.</p>
+        <p class="hint" id="preload-status" aria-live="polite"></p>
+        <div class="add-task-buttons" id="add-task-buttons"></div>
+        <button id="btn-download-report" class="btn-secondary" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#download"/></svg>
+          Descargar reporte (.txt)</button>
+      </section>
+    </aside>
 
-    <main class="ns-layout">
+    <!-- ===== Centro: lo que pasa ahora ===== -->
+    <section class="ns-left panel" aria-label="Reproducción">
+      <div class="now-bar" aria-live="polite">
+        <span class="sello" id="now-state" data-estado="apagado">Sin tareas</span>
+        <div class="now-main">
+          <strong id="now-title">Agrega una tarea para empezar</strong>
+          <span id="now-detail"></span>
+        </div>
+        <div class="now-clock" id="now-clock" aria-label="Tiempo del video">–:––<small>de –:––</small></div>
+      </div>
 
-        <!-- ===== Columna izquierda: fija, sin scroll ===== -->
-        <section class="ns-left panel">
-            <div class="now-bar">
-                <span class="now-label">AHORA</span>
-                <strong id="now-title">Agrega una tarea para empezar</strong>
-                <span id="now-detail"></span>
-            </div>
+      <div class="ns-player-area">
+        <div class="ns-player-box">
+          <video id="video-player" controls playsinline preload="auto"></video>
 
-            <div class="ns-player-area">
-                <div class="ns-player-box">
-                    <video id="video-player" controls playsinline preload="auto"></video>
+          <div class="stage-empty" id="stage-empty">
+            <strong>Sin tareas en la secuencia</strong>
+          </div>
 
-                    <div class="rest-screen" id="rest-screen" hidden>
-                        <button id="btn-continue-next" class="btn-rest-next">Siguiente tarea</button>
-                        <button id="btn-start-task" class="btn-rest-next" hidden>Continuar a la tarea</button>
-                    </div>
-                </div>
-            </div>
+          <div class="rest-screen" id="rest-screen" hidden>
+            <span class="rest-note" id="rest-note"></span>
+            <button id="btn-continue-next" class="btn-rest-next">Siguiente tarea
+              <svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
+            <button id="btn-start-task" class="btn-rest-next" hidden>Continuar a la tarea
+              <svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
+          </div>
+        </div>
+      </div>
 
-            <div class="ns-controls">
-                <div class="ns-controls-group">
-                    <button id="btn-prev-task" class="btn-secondary" disabled title="Tarea anterior">⏮ Anterior</button>
-                    <button id="btn-pause-nav" class="btn-secondary btn-play" disabled
-                        title="Pausar/reanudar el video actual (barra espaciadora)">▶</button>
-                    <button id="btn-next-task" class="btn-secondary" disabled title="Siguiente tarea">Siguiente ⏭</button>
-                </div>
-                <button id="btn-open-presenter" class="btn-secondary"
-                    title="Abre una ventana sin controles para proyectar al paciente">
-                    🖥️ Pantalla del paciente <span id="presenter-state" class="presenter-state">no abierta</span>
-                </button>
-            </div>
-        </section>
+      <div class="ns-controls">
+        <div class="ns-controls-group">
+          <button id="btn-prev-task" class="btn-secondary" disabled aria-label="Tarea anterior">
+            <svg class="icon" aria-hidden="true"><use href="#prev"/></svg> Anterior</button>
+          <button id="btn-pause-nav" class="btn btn-play" disabled aria-keyshortcuts="Space"
+            title="Reproducir o pausar (barra espaciadora)">
+            <svg class="icon" aria-hidden="true"><use href="#play"/></svg>
+            <span class="visually-hidden">Reproducir</span></button>
+          <button id="btn-next-task" class="btn-secondary" disabled aria-label="Tarea siguiente">Siguiente
+            <svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
+        </div>
+        <button id="btn-open-presenter" class="btn-secondary"
+          title="Abre una ventana sin controles para proyectar al paciente">
+          <svg class="icon" aria-hidden="true"><use href="#monitor"/></svg>
+          Pantalla del paciente <span id="presenter-state" class="sello presenter-state" data-estado="apagado">no abierta</span>
+        </button>
+      </div>
+    </section>
 
-        <!-- ===== Columna derecha: la única con scroll ===== -->
-        <aside class="ns-right">
+    <!-- ===== Derecha: guion de la tarea actual ===== -->
+    <aside class="ns-right" aria-label="Guion">
 
-            <details class="side-panel" id="panel-params" data-remember open>
-                <summary>⚙ Parámetros <span id="params-summary" class="panel-summary"></span></summary>
-                <div class="settings-row">
-                    <label class="toggle-switch">
-                        <input type="checkbox" id="toggle-explainers" checked>
-                        Videos explicativos
-                    </label>
 
-                    <div class="language-selector" id="language-selector">
-                        <span class="language-label">Idioma:</span>
-                        <button type="button" class="language-btn active" data-lang="es">Español</button>
-                        <button type="button" class="language-btn" data-lang="en">English</button>
-                    </div>
+      <details class="side-panel panel-guion" id="panel-guion" data-remember open>
+        <summary><svg class="icon" aria-hidden="true"><use href="#script"/></svg> Guion</summary>
+        <div class="guion-body" id="guion-body" aria-live="polite"></div>
+        <details class="sub-panel" id="panel-activaciones" data-remember hidden>
+          <summary>Activaciones esperadas</summary>
+          <div class="activaciones-body" id="activaciones-body"></div>
+        </details>
+      </details>
+    </aside>
 
-                    <div class="handedness-selector" id="handedness-selector">
-                        <span class="handedness-label">Lateralidad:</span>
-                        <button type="button" class="handedness-btn active" data-hand="diestro">Diestro</button>
-                        <button type="button" class="handedness-btn" data-hand="zurdo">Zurdo</button>
-                    </div>
-                </div>
-            </details>
+  </main>
 
-            <details class="side-panel" id="panel-guion" data-remember open>
-                <summary>📋 Guion</summary>
-                <div class="guion-tabs">
-                    <button type="button" class="guion-tab active" data-tab="entrevista">Entrevista</button>
-                    <button type="button" class="guion-tab" data-tab="tarea">Tarea actual</button>
-                </div>
-                <div class="guion-body" id="guion-body"></div>
-                <details class="sub-panel" id="panel-activaciones" data-remember hidden>
-                    <summary>Activaciones esperadas</summary>
-                    <div class="activaciones-body" id="activaciones-body"></div>
-                </details>
-            </details>
-
-            <section class="side-panel sequence-panel">
-                <div class="sequence-header">
-                    <h3>Secuencia <span id="sequence-count"></span></h3>
-                    <span class="sequence-total" id="sequence-total-duration"></span>
-                </div>
-                <ol id="sequence-list" class="sequence-list"></ol>
-                <p id="sequence-empty-hint" class="hint">Agrega tareas con los botones de abajo (o arrástralas
-                    aquí). Se pueden repetir; la primera se carga automáticamente.</p>
-                <p class="hint" id="preload-status"></p>
-                <div class="add-task-buttons" id="add-task-buttons"></div>
-            </section>
-
-            <button id="btn-download-report" class="btn-secondary" disabled>Descargar reporte de la sesión</button>
-        </aside>
-
-    </main>
-
-    <script src="js/video-cache.js"></script>
-    <script src="js/guion.js"></script>
-    <script src="js/session.js"></script>
+  <script src="js/video-cache.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/guion.js"></script>
+  <script src="js/session.js"></script>
 </body>
 
 </html>
