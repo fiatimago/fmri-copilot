@@ -214,7 +214,7 @@ select,
 textarea {
   font: inherit;
   color: inherit;
-  caret-color: var(--sol);
+  caret-color: var(--ink-strong);
 }
 
 code,
@@ -727,7 +727,7 @@ input[type="number"] {
 
 input[type="checkbox"],
 input[type="radio"] {
-  accent-color: var(--sol);
+  accent-color: var(--inst-turquesa);
   width: 1.15rem;
   height: 1.15rem;
 }
@@ -1173,13 +1173,6 @@ input[type="radio"] {
 .paso-tiempo {
   font-family: var(--font-data);
   color: var(--ink-muted);
-}
-
-@keyframes encender {
-  from {
-    transform: scale(0.55);
-    box-shadow: 0 0 0 0 var(--sol-glow);
-  }
 }
 
 @keyframes latido {
