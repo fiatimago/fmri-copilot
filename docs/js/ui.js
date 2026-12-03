@@ -3,10 +3,8 @@
 (function () {
   "use strict";
 
-  const SPRITE = "assets/icons.svg";
-
   function icon(name, extraClass = "") {
-    return `<svg class="icon ${extraClass}" aria-hidden="true" focusable="false"><use href="${SPRITE}#${name}"/></svg>`;
+    return `<svg class="icon ${extraClass}" aria-hidden="true" focusable="false"><use href="#${name}"/></svg>`;
   }
 
   // Sello de estado: estado ∈ curso | espera | pausa | ok | error | info | apagado

@@ -35,8 +35,9 @@ Publicada en: **https://fiatimago.github.io/fmri-copilot/**
 ## Características
 
 ### Diseño
-- **Tema oscuro** pensado para la sala de control con poca luz, con la paleta institucional: fondo petróleo (#023739), texto marfil y oro para lo que está sonando ahora. Cada modo tiene su color en la navegación (Sesión oro, Investigación lavanda, Procesamiento cielo, Guías lima). Botones redondeados y tipografía Atkinson Hyperlegible Next y Mono (autoalojada).
-- **Consolas en tres columnas:** a la izquierda la secuencia como un recorrido (la tarea actual se enciende en oro, las completadas en verde); al centro el estado, el reloj grande, lo que ve el paciente y los controles; a la derecha los parámetros y el guion (en Investigación: configurar tarea, diseño FEAT y parámetros).
+- **Tema oscuro y sobrio** pensado para la sala de control con poca luz, con la paleta institucional: fondo petróleo profundo, texto marfil y oro solo para lo que está sonando ahora y la acción principal. Cada modo tiene su color en la navegación (Sesión oro, Investigación lavanda, Procesamiento cielo, Guías lima). Botones de pastilla compactos y tipografía Atkinson Hyperlegible Next y Mono (autoalojada).
+- **Consolas en tres columnas:** a la izquierda los parámetros y la secuencia (la tarea actual en oro, las completadas en verde; subir, bajar y quitar aparecen al pasar por la fila); al centro el estado, el reloj, lo que ve el paciente y los controles; a la derecha el guion de la tarea actual (en Investigación: configurar tarea y diseño FEAT).
+- **Íconos incrustados** (`js/icons.js`): se ven aunque la página se abra con doble clic, sin servidor.
 - **Estado de la tarea:** una etiqueta dice si está *lista*, *en curso*, *pausada*, *en espera* (pantalla negra) o *completa*.
 - Navegación por teclado y foco visible. Todo funciona sin conexión: no hay CDNs.
 
@@ -55,12 +56,12 @@ Publicada en: **https://fiatimago.github.io/fmri-copilot/**
 - **Protección de la sesión:** mientras haya una sesión armada, los enlaces de la barra se abren en otra pestaña y el navegador pide confirmación antes de recargar o cerrar.
 
 ### Solo en Sesión clínica
-- **Todo en una pantalla:** a la izquierda, fija, la barra **AHORA** (tarea, repetición, mano, explicativo o tarea y posición), el reproductor y los controles; a la derecha, con su propio scroll, los paneles plegables de **Parámetros** y **Guion**, la **Secuencia** y el reporte. Cada panel recuerda si quedó abierto o plegado.
+- **Todo en una pantalla:** al centro la tarea actual (nombre, mano, explicativo o tarea y posición), el reloj, el reproductor y los controles; a los lados, con su propio scroll, **Parámetros** y **Secuencia** (izquierda) y **Guion** (derecha). Cada panel plegable recuerda si quedó abierto o plegado.
 - **Tareas repetibles:** la misma tarea puede agregarse varias veces (#1, #2…). El explicativo va solo en la primera; en las repeticiones se puede activar con el botón **Explicativo** de la fila.
 - **Mano en la tarea motora:** cada tarea motora tiene su selector Der./Izq. (la segunda se propone con la mano que falta). El video es el mismo; cambian el guion y el reporte.
-- **Guion al paciente:** pestañas **Entrevista** y **Tarea actual**, tomadas de `docs/guias/entrevista_paciente.md`. Dice la mano elegida en motor y muestra la versión diestro o zurdo de MENV. Las **activaciones esperadas** van en una sección plegada. En English no se muestra, porque todavía no hay guion en inglés.
+- **Guion al paciente:** el texto de la tarea cargada, tomado de `docs/guias/entrevista_paciente.md` (la entrevista inicial está en la guía de Guías). Dice la mano elegida en motor y muestra la versión diestro o zurdo de MENV. Las **activaciones esperadas** van en una sección plegada. En English no se muestra, porque todavía no hay guion en inglés.
 - **Indicador de la pantalla del paciente:** "conectada" o "no abierta" (también en Investigación).
-- **Tareas auditivas** (ícono de audífonos), para pacientes que no pueden ver la pantalla: lenguaje historia, lenguaje visoverbal y memoria episódica verbal en audio. Van en su propio grupo de botones, debajo de las visuales, y se pueden combinar con ellas en la misma secuencia. En la secuencia, la barra AHORA y el reporte se marcan como auditivas. Por ahora solo existen en español.
+- **Tareas auditivas** (ícono de audífonos), para pacientes que no pueden ver la pantalla: lenguaje historia, lenguaje visoverbal y memoria episódica verbal en audio. Van en su propio grupo de botones, debajo de las visuales, y se pueden combinar con ellas en la misma secuencia. En la secuencia, la tarea actual y el reporte se marcan como auditivas. Por ahora solo existen en español.
 - **Videos pendientes de subir:** si una tarea está en `tasks.json` pero su video todavía no está en `docs/videos/`, su botón aparece deshabilitado ("video pendiente de subir"). Si lo que falta es el explicativo, la tarea se carga sin él. Al subir el archivo, la tarea se habilita sola.
 
 ### Solo en Investigación
@@ -126,6 +127,7 @@ fmri-copilot/
 │   ├── guias.html                # Visor de guías
 │   ├── css/style.css             # Tokens y componentes del tema oscuro
 │   ├── js/
+│   │   ├── icons.js              # Sprite de íconos incrustado (funciona sin servidor)
 │   │   ├── ui.js                 # Íconos, sellos de estado, avisos (compartido)
 │   │   ├── session.js            # Lógica de Sesión clínica
 │   │   ├── guion.js              # Guion al paciente (lee la guía de entrevista)
@@ -145,7 +147,7 @@ fmri-copilot/
 │   │   ├── guias.json            # Índice de las guías
 │   │   ├── *.md                  # Contenido de cada guía
 │   │   └── img/                  # Imágenes de las guías
-│   ├── assets/                   # logo, favicon, icons.svg
+│   ├── assets/                   # logo y favicon
 │   ├── vendor/                   # marked, NiiVue y fuentes (sin CDN)
 │   └── version.json
 ├── engine/                       # Motor local (FastAPI, WSL)

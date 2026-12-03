@@ -11,6 +11,7 @@
 </head>
 
 <body class="ns-page" data-modo="inv">
+  <script src="js/icons.js"></script>
 
   <nav class="navbar" aria-label="Principal">
     <div class="nav-left">
@@ -27,18 +28,40 @@
 
   <main class="ns-layout">
 
-    <!-- ===== Izquierda: el recorrido de la secuencia ===== -->
-    <aside class="ns-seq" aria-label="Secuencia de la sesión">
+    <!-- ===== Izquierda: parámetros y secuencia ===== -->
+    <aside class="ns-seq" aria-label="Parámetros y secuencia">
+      <details class="side-panel" id="panel-params-inv" data-remember open>
+        <summary><svg class="icon" aria-hidden="true"><use href="#sliders"/></svg> Parámetros
+          <span id="params-summary" class="panel-summary"></span></summary>
+        <div class="settings-row">
+          <label class="toggle-switch">
+            <input type="checkbox" id="toggle-explainers-inv" checked>
+            Videos explicativos
+          </label>
+
+          <div class="language-selector" id="language-selector-inv" role="group" aria-labelledby="lbl-idioma">
+            <span class="language-label" id="lbl-idioma">Idioma</span>
+            <button type="button" class="language-btn active" data-lang="es" aria-pressed="true">Español</button>
+            <button type="button" class="language-btn" data-lang="en" aria-pressed="false">English</button>
+          </div>
+
+          <div class="handedness-selector" id="handedness-selector-inv" role="group" aria-labelledby="lbl-lat">
+            <span class="handedness-label" id="lbl-lat">Lateralidad</span>
+            <button type="button" class="handedness-btn active" data-hand="diestro" aria-pressed="true">Diestro</button>
+            <button type="button" class="handedness-btn" data-hand="zurdo" aria-pressed="false">Zurdo</button>
+          </div>
+        </div>
+      </details>
       <section class="side-panel sequence-panel" aria-labelledby="h-secuencia">
         <div class="sequence-header">
           <h3 id="h-secuencia">Secuencia</h3>
           <span class="sequence-total" id="sequence-total-duration-inv"></span>
         </div>
         <ol id="sequence-list-inv" class="sequence-list"></ol>
-        <p id="sequence-empty-hint-inv" class="hint">Configura una tarea en el panel de la derecha y agrégala para armar la secuencia.</p>
+        <p id="sequence-empty-hint-inv" class="hint seq-vacia">Configura una tarea a la derecha y agrégala.</p>
         <p class="hint" id="preload-status-inv" aria-live="polite"></p>
         <button id="btn-download-report" class="btn-secondary" disabled>
-          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
+          <svg class="icon" aria-hidden="true"><use href="#download"/></svg>
           Descargar reporte (.txt)</button>
       </section>
     </aside>
@@ -64,15 +87,14 @@
 
           <div class="stage-empty" id="stage-empty">
             <strong>Sin tareas en la secuencia</strong>
-            <span>Elige la tarea base, ajusta bloques y duración, y agrégala.</span>
           </div>
 
           <div class="rest-screen" id="rest-screen-inv" hidden>
             <span class="rest-note" id="rest-note"></span>
             <button id="btn-continue-next-inv" class="btn-rest-next">Siguiente tarea
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#next"/></svg></button>
+              <svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
             <button id="btn-start-task-inv" class="btn-rest-next" hidden>Continuar a la tarea
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#next"/></svg></button>
+              <svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
           </div>
 
           <div class="custom-controls" id="custom-controls">
@@ -86,29 +108,26 @@
       <div class="ns-controls">
         <div class="ns-controls-group">
           <button id="btn-prev-instance" class="btn-secondary" disabled aria-label="Tarea anterior">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#prev"/></svg> Anterior</button>
+            <svg class="icon" aria-hidden="true"><use href="#prev"/></svg> Anterior</button>
           <button id="btn-pause-images-nav" class="btn btn-play" disabled aria-keyshortcuts="Space"
             title="Reproducir o pausar lo que está en pantalla (barra espaciadora)">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#play"/></svg>
+            <svg class="icon" aria-hidden="true"><use href="#play"/></svg>
             <span class="visually-hidden">Reproducir</span></button>
           <button id="btn-next-instance" class="btn-secondary" disabled aria-label="Tarea siguiente">Siguiente
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#next"/></svg></button>
+            <svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
         </div>
-        <span class="kbd-hint"><kbd>Espacio</kbd> reproduce o pausa</span>
         <button id="btn-open-presenter" class="btn-secondary"
           title="Abre una ventana sin controles para proyectar al paciente">
-          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#monitor"/></svg>
+          <svg class="icon" aria-hidden="true"><use href="#monitor"/></svg>
           Pantalla del paciente <span id="presenter-state" class="sello presenter-state" data-estado="apagado">no abierta</span>
         </button>
       </div>
     </section>
 
-    <!-- ===== Derecha: configurar tareas, FEAT y parámetros ===== -->
-    <aside class="ns-right" aria-label="Preparación de la sesión">
-
-
+    <!-- ===== Derecha: configurar tareas y diseño FEAT ===== -->
+    <aside class="ns-right" aria-label="Configurar tareas">
       <details class="side-panel" id="panel-config-inv" data-remember open>
-        <summary><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#images"/></svg> Configurar tarea</summary>
+        <summary><svg class="icon" aria-hidden="true"><use href="#images"/></svg> Configurar tarea</summary>
         <div class="builder-panel">
           <div class="tasks-dropdown">
             <label for="task-select-inv" class="field-label">Tarea base</label>
@@ -140,7 +159,7 @@
               <input type="checkbox" id="repeat-mode-random" disabled>
               Aleatorizar el orden de las imágenes
             </label>
-            <p class="hint" id="repeat-mode-hint">Si faltan imágenes, se mezclan en vez de repetirse en orden.</p>
+            <p class="hint" id="repeat-mode-hint"></p>
           </div>
 
           <ul class="task-list" id="preview-stats-list">
@@ -153,39 +172,15 @@
           <p class="field-error" id="params-error" role="alert"></p>
 
           <button id="btn-add-instance" class="btn-primary" disabled>
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"/></svg>
+            <svg class="icon" aria-hidden="true"><use href="#plus"/></svg>
             Agregar a la secuencia</button>
         </div>
       </details>
 
       <details class="side-panel" id="panel-fsf" data-remember>
-        <summary><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"/></svg> Diseño FEAT (.fsf)
+        <summary><svg class="icon" aria-hidden="true"><use href="#download"/></svg> Diseño FEAT (.fsf)
           <span class="panel-summary" id="fsf-summary"></span></summary>
         <div id="fsf-panel"></div>
-      </details>
-
-
-      <details class="side-panel" id="panel-params-inv" data-remember open>
-        <summary><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sliders"/></svg> Parámetros
-          <span id="params-summary" class="panel-summary"></span></summary>
-        <div class="settings-row">
-          <label class="toggle-switch">
-            <input type="checkbox" id="toggle-explainers-inv" checked>
-            Videos explicativos
-          </label>
-
-          <div class="language-selector" id="language-selector-inv" role="group" aria-labelledby="lbl-idioma">
-            <span class="language-label" id="lbl-idioma">Idioma</span>
-            <button type="button" class="language-btn active" data-lang="es" aria-pressed="true">Español</button>
-            <button type="button" class="language-btn" data-lang="en" aria-pressed="false">English</button>
-          </div>
-
-          <div class="handedness-selector" id="handedness-selector-inv" role="group" aria-labelledby="lbl-lat">
-            <span class="handedness-label" id="lbl-lat">Lateralidad</span>
-            <button type="button" class="handedness-btn active" data-hand="diestro" aria-pressed="true">Diestro</button>
-            <button type="button" class="handedness-btn" data-hand="zurdo" aria-pressed="false">Zurdo</button>
-          </div>
-        </div>
       </details>
     </aside>
 

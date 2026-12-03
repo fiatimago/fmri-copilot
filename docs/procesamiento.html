@@ -11,6 +11,7 @@
 </head>
 
 <body data-modo="proc">
+  <script src="js/icons.js"></script>
 
   <nav class="navbar" aria-label="Principal">
     <div class="nav-left">
@@ -52,7 +53,7 @@
               </ol>
               <div class="fila-acciones">
                 <button type="button" class="btn-secondary" id="motor-retry">
-                  <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg> Reintentar</button>
+                  <svg class="icon" aria-hidden="true"><use href="#refresh"/></svg> Reintentar</button>
                 <a class="btn-ghost" href="guias.html#procesamiento-auto">Guía del procesamiento automático</a>
               </div>
             </div>
@@ -64,11 +65,11 @@
           <div class="hoja-head">
             <h2 id="h-estudios">Estudios en este equipo</h2>
             <button type="button" class="btn-mini" id="btn-refrescar" aria-label="Actualizar la lista">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg></button>
+              <svg class="icon" aria-hidden="true"><use href="#refresh"/></svg></button>
           </div>
           <div class="hoja-body">
             <button type="button" class="btn-secondary btn-nuevo" id="btn-nuevo">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"/></svg> Nuevo estudio</button>
+              <svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Nuevo estudio</button>
             <ul class="lista-estudios" id="lista-estudios"></ul>
           </div>
         </section>
@@ -92,13 +93,13 @@
             </div>
 
             <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-describedby="dz-hint">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#upload"/></svg>
+              <svg class="icon" aria-hidden="true"><use href="#upload"/></svg>
               <strong>Arrastra aquí la carpeta del estudio</strong>
               <span id="dz-hint">DICOM exportados de syngo.via, o NIfTI: la BOLD preprocesada
                 (<code>space-MNI152NLin6Asym_res-2_desc-preproc_bold</code>) con sus confounds.</span>
               <span class="fila-acciones">
                 <button type="button" class="btn-secondary" id="btn-carpeta">
-                  <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg> Elegir carpeta</button>
+                  <svg class="icon" aria-hidden="true"><use href="#folder"/></svg> Elegir carpeta</button>
                 <button type="button" class="btn-ghost" id="btn-archivos">Elegir archivos</button>
               </span>
               <input type="file" id="input-carpeta" webkitdirectory multiple hidden>
@@ -183,7 +184,7 @@
               </div>
             </div>
             <div class="aviso" data-tipo="espera" id="aviso-lesion" hidden>
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#alert"/></svg>
+              <svg class="icon" aria-hidden="true"><use href="#alert"/></svg>
               <span>Con lesión hay que segmentarla y hacer el registro ANTs a mano (guía de procesamiento, pasos 5–7)
                 y correr fMRIPrep 8B. El modo completo automático no aplica: usa el modo rápido con la BOLD que
                 sale de ese fMRIPrep.</span>
@@ -192,7 +193,7 @@
             <p class="field-error" id="procesar-error" role="alert"></p>
             <div class="fila-acciones">
               <button type="button" class="btn-primary btn-lg" id="btn-procesar" disabled>
-                <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#play"/></svg> Procesar</button>
+                <svg class="icon" aria-hidden="true"><use href="#play"/></svg> Procesar</button>
               <button type="button" class="btn-danger" id="btn-cancelar" hidden>Cancelar</button>
             </div>
           </div>
@@ -232,7 +233,7 @@
     <p class="hint">No se puede deshacer. Las carpetas que usaste "sin copiar" no se tocan.</p>
     <div class="fila-acciones">
       <button type="button" class="btn-danger" id="dlg-borrar-si">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#trash"/></svg> Borrar</button>
+        <svg class="icon" aria-hidden="true"><use href="#trash"/></svg> Borrar</button>
       <button type="button" class="btn-secondary" id="dlg-borrar-no" autofocus>Cancelar</button>
     </div>
   </dialog>

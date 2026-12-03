@@ -48,7 +48,6 @@ const stageEmpty = document.getElementById("stage-empty");
 const restNote = document.getElementById("rest-note");
 
 const panelGuion = document.getElementById("panel-guion");
-const guionTabs = document.querySelectorAll(".guion-tab");
 const guionBody = document.getElementById("guion-body");
 const panelActivaciones = document.getElementById("panel-activaciones");
 const activacionesBody = document.getElementById("activaciones-body");
@@ -563,7 +562,7 @@ function instancePreloadState(inst) {
 }
 
 const PRELOAD_TEXT = {
-  ready: "listo sin conexión",
+  ready: "",
   error: "no se descargó: se usará internet",
   waiting: "en espera de descarga",
 };
@@ -585,7 +584,7 @@ function refreshPreloadStatus() {
   const all = [...new Set(sequence.flatMap(videosNeededFor))];
   const ready = all.filter((src) => VideoCache.getState(src)?.status === "ready").length;
   preloadStatus.textContent = ready === all.length
-    ? "Todos los videos de la secuencia están descargados: la sesión funciona sin conexión."
+    ? "Videos listos sin conexión."
     : `Descargando videos: ${ready}/${all.length} listos.`;
 }
 
@@ -812,17 +811,16 @@ function renderSequence() {
 
     li.innerHTML = `
       <span class="seq-status" title="${statusTitle}">${status}</span>
-      <span class="drag-handle" aria-hidden="true">${UI.icon("grip")}</span>
       <div class="seq-main">
         <div class="seq-title">${MODALITY_ICON[taskModality(inst.taskId)] ? `<span class="modality-badge" title="Tarea auditiva">${MODALITY_ICON[taskModality(inst.taskId)]}<span class="visually-hidden">Auditiva:</span></span> ` : ""}${name}</div>
         <div class="seq-meta">${handHtml}${explainerHtml}<small class="preload-state"></small></div>
       </div>
       <span class="task-duration" title="${dur.tooltip}">${dur.text}</span>
-      <div class="move-buttons">
+      <div class="seq-acciones">
         <button class="btn-move btn-move-up" type="button" data-focus-key="${inst.id}:up" aria-label="Subir ${name}" title="Subir"${locked || index === 0 ? " disabled" : ""}>${UI.icon("up")}</button>
         <button class="btn-move btn-move-down" type="button" data-focus-key="${inst.id}:down" aria-label="Bajar ${name}" title="Bajar"${locked || index === sequence.length - 1 ? " disabled" : ""}>${UI.icon("down")}</button>
+        <button class="task-action-btn btn-remove" type="button" data-focus-key="${inst.id}:remove" aria-label="Quitar ${name}" title="Quitar"${locked ? " disabled" : ""}>${UI.icon("close")}</button>
       </div>
-      <button class="task-action-btn btn-remove" type="button" data-focus-key="${inst.id}:remove" aria-label="Quitar ${name}" title="Quitar"${locked ? " disabled" : ""}>${UI.icon("close")}</button>
     `;
 
     li.querySelector(".btn-move-up").addEventListener("click", () => moveInstance(inst.id, -1));
@@ -965,36 +963,15 @@ function updateNowBar() {
 }
 
 // ================== GUION ==================
-// Pestañas "Entrevista" y "Tarea actual". El texto sale de la guía de
-// entrevista (ver guion.js). No hay guion en inglés: en English el panel se oculta.
-let guionTab = "entrevista";
-
-guionTabs.forEach((tab) => {
-  tab.addEventListener("click", () => {
-    guionTab = tab.dataset.tab;
-    renderGuion();
-  });
-});
-
+// Texto de la tarea cargada, leído de la guía de entrevista (ver guion.js).
+// No hay guion en inglés: en English el panel se oculta.
 function renderGuion() {
   panelGuion.hidden = language !== "es";
   if (panelGuion.hidden) return;
 
-  guionTabs.forEach((t) => {
-    const on = t.dataset.tab === guionTab;
-    t.classList.toggle("active", on);
-    t.setAttribute("aria-selected", on ? "true" : "false");
-  });
-
-  if (guionTab === "entrevista") {
-    guionBody.innerHTML = Guion.entrevista().html;
-    panelActivaciones.hidden = true;
-    return;
-  }
-
   const inst = currentInstance();
   if (!inst) {
-    guionBody.innerHTML = '<p class="hint">Agrega una tarea a la secuencia para ver su guion.</p>';
+    guionBody.innerHTML = '<p class="hint">Aquí aparece el guion de la tarea cargada.</p>';
     panelActivaciones.hidden = true;
     return;
   }
@@ -1030,7 +1007,6 @@ function unloadVideo() {
 // ================== CARGA DE UNA INSTANCIA (con o sin explicativo) ==================
 function loadInstance(id) {
   closeLogEntry(false); // si algo estaba a medias, queda registrado como interrumpido
-  const changed = id !== currentId;
   currentId = id;
   restScreen.hidden = true;
   btnStartTask.hidden = true;
@@ -1042,9 +1018,6 @@ function loadInstance(id) {
 
   clearInterval(presenterSyncInterval);
   postToPresenter(currentVideoPath ? { type: "show-video", src: currentVideoPath } : { type: "show-blank" });
-
-  // Ya en plena sesión, al cambiar de tarea el guion salta a "Tarea actual".
-  if (changed && sessionLog.length > 0) guionTab = "tarea";
 
   renderSequence();
   updateNowBar();

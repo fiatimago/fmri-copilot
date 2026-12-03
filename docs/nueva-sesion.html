@@ -11,6 +11,7 @@
 </head>
 
 <body class="ns-page" data-modo="sesion">
+  <script src="js/icons.js"></script>
 
   <nav class="navbar" aria-label="Principal">
     <div class="nav-left">
@@ -27,80 +28,10 @@
 
   <main class="ns-layout">
 
-    <!-- ===== Izquierda: el recorrido de la secuencia ===== -->
-    <aside class="ns-seq" aria-label="Secuencia de la sesión">
-      <section class="side-panel sequence-panel" aria-labelledby="h-secuencia">
-        <div class="sequence-header">
-          <h3 id="h-secuencia">Secuencia <span id="sequence-count"></span></h3>
-          <span class="sequence-total" id="sequence-total-duration"></span>
-        </div>
-        <ol id="sequence-list" class="sequence-list"></ol>
-        <p id="sequence-empty-hint" class="hint">Agrega tareas con los botones de abajo (o arrástralas
-          aquí). Se pueden repetir; la primera se carga automáticamente.</p>
-        <p class="hint" id="preload-status" aria-live="polite"></p>
-        <div class="add-task-buttons" id="add-task-buttons"></div>
-        <button id="btn-download-report" class="btn-secondary" disabled>
-          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
-          Descargar reporte (.txt)</button>
-      </section>
-    </aside>
-
-    <!-- ===== Centro: lo que pasa ahora ===== -->
-    <section class="ns-left panel" aria-label="Reproducción">
-      <div class="now-bar" aria-live="polite">
-        <span class="sello" id="now-state" data-estado="apagado">Sin tareas</span>
-        <div class="now-main">
-          <strong id="now-title">Agrega una tarea para empezar</strong>
-          <span id="now-detail"></span>
-        </div>
-        <div class="now-clock" id="now-clock" aria-label="Tiempo del video">–:––<small>de –:––</small></div>
-        <span class="now-label">AHORA</span>
-      </div>
-
-      <div class="ns-player-area">
-        <div class="ns-player-box">
-          <video id="video-player" controls playsinline preload="auto"></video>
-
-          <div class="stage-empty" id="stage-empty">
-            <strong>Sin tareas en la secuencia</strong>
-            <span>Agrégalas desde el panel Secuencia. La primera se carga aquí, en pausa.</span>
-          </div>
-
-          <div class="rest-screen" id="rest-screen" hidden>
-            <span class="rest-note" id="rest-note"></span>
-            <button id="btn-continue-next" class="btn-rest-next">Siguiente tarea
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#next"/></svg></button>
-            <button id="btn-start-task" class="btn-rest-next" hidden>Continuar a la tarea
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#next"/></svg></button>
-          </div>
-        </div>
-      </div>
-
-      <div class="ns-controls">
-        <div class="ns-controls-group">
-          <button id="btn-prev-task" class="btn-secondary" disabled aria-label="Tarea anterior">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#prev"/></svg> Anterior</button>
-          <button id="btn-pause-nav" class="btn btn-play" disabled aria-keyshortcuts="Space"
-            title="Reproducir o pausar (barra espaciadora)">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#play"/></svg>
-            <span class="visually-hidden">Reproducir</span></button>
-          <button id="btn-next-task" class="btn-secondary" disabled aria-label="Tarea siguiente">Siguiente
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#next"/></svg></button>
-        </div>
-        <span class="kbd-hint"><kbd>Espacio</kbd> reproduce o pausa</span>
-        <button id="btn-open-presenter" class="btn-secondary"
-          title="Abre una ventana sin controles para proyectar al paciente">
-          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#monitor"/></svg>
-          Pantalla del paciente <span id="presenter-state" class="sello presenter-state" data-estado="apagado">no abierta</span>
-        </button>
-      </div>
-    </section>
-
-    <!-- ===== Derecha: preparación y guion ===== -->
-    <aside class="ns-right" aria-label="Preparación de la sesión">
-
+    <!-- ===== Izquierda: parámetros y secuencia ===== -->
+    <aside class="ns-seq" aria-label="Parámetros y secuencia">
       <details class="side-panel" id="panel-params" data-remember open>
-        <summary><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sliders"/></svg> Parámetros
+        <summary><svg class="icon" aria-hidden="true"><use href="#sliders"/></svg> Parámetros
           <span id="params-summary" class="panel-summary"></span></summary>
         <div class="settings-row">
           <label class="toggle-switch">
@@ -121,17 +52,76 @@
           </div>
         </div>
       </details>
-
-
-      <details class="side-panel" id="panel-guion" data-remember open>
-        <summary><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#script"/></svg> Guion</summary>
-        <div class="guion-tabs" role="tablist" aria-label="Guion">
-          <button type="button" class="guion-tab active" data-tab="entrevista" role="tab" aria-selected="true"
-            aria-controls="guion-body">Entrevista</button>
-          <button type="button" class="guion-tab" data-tab="tarea" role="tab" aria-selected="false"
-            aria-controls="guion-body">Tarea actual</button>
+      <section class="side-panel sequence-panel" aria-labelledby="h-secuencia">
+        <div class="sequence-header">
+          <h3 id="h-secuencia">Secuencia <span id="sequence-count"></span></h3>
+          <span class="sequence-total" id="sequence-total-duration"></span>
         </div>
-        <div class="guion-body" id="guion-body" role="tabpanel"></div>
+        <ol id="sequence-list" class="sequence-list"></ol>
+        <p id="sequence-empty-hint" class="hint seq-vacia">Agrega tareas desde la lista de abajo.</p>
+        <p class="hint" id="preload-status" aria-live="polite"></p>
+        <div class="add-task-buttons" id="add-task-buttons"></div>
+        <button id="btn-download-report" class="btn-secondary" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#download"/></svg>
+          Descargar reporte (.txt)</button>
+      </section>
+    </aside>
+
+    <!-- ===== Centro: lo que pasa ahora ===== -->
+    <section class="ns-left panel" aria-label="Reproducción">
+      <div class="now-bar" aria-live="polite">
+        <span class="sello" id="now-state" data-estado="apagado">Sin tareas</span>
+        <div class="now-main">
+          <strong id="now-title">Agrega una tarea para empezar</strong>
+          <span id="now-detail"></span>
+        </div>
+        <div class="now-clock" id="now-clock" aria-label="Tiempo del video">–:––<small>de –:––</small></div>
+      </div>
+
+      <div class="ns-player-area">
+        <div class="ns-player-box">
+          <video id="video-player" controls playsinline preload="auto"></video>
+
+          <div class="stage-empty" id="stage-empty">
+            <strong>Sin tareas en la secuencia</strong>
+          </div>
+
+          <div class="rest-screen" id="rest-screen" hidden>
+            <span class="rest-note" id="rest-note"></span>
+            <button id="btn-continue-next" class="btn-rest-next">Siguiente tarea
+              <svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
+            <button id="btn-start-task" class="btn-rest-next" hidden>Continuar a la tarea
+              <svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="ns-controls">
+        <div class="ns-controls-group">
+          <button id="btn-prev-task" class="btn-secondary" disabled aria-label="Tarea anterior">
+            <svg class="icon" aria-hidden="true"><use href="#prev"/></svg> Anterior</button>
+          <button id="btn-pause-nav" class="btn btn-play" disabled aria-keyshortcuts="Space"
+            title="Reproducir o pausar (barra espaciadora)">
+            <svg class="icon" aria-hidden="true"><use href="#play"/></svg>
+            <span class="visually-hidden">Reproducir</span></button>
+          <button id="btn-next-task" class="btn-secondary" disabled aria-label="Tarea siguiente">Siguiente
+            <svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
+        </div>
+        <button id="btn-open-presenter" class="btn-secondary"
+          title="Abre una ventana sin controles para proyectar al paciente">
+          <svg class="icon" aria-hidden="true"><use href="#monitor"/></svg>
+          Pantalla del paciente <span id="presenter-state" class="sello presenter-state" data-estado="apagado">no abierta</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ===== Derecha: guion de la tarea actual ===== -->
+    <aside class="ns-right" aria-label="Guion">
+
+
+      <details class="side-panel panel-guion" id="panel-guion" data-remember open>
+        <summary><svg class="icon" aria-hidden="true"><use href="#script"/></svg> Guion</summary>
+        <div class="guion-body" id="guion-body" aria-live="polite"></div>
         <details class="sub-panel" id="panel-activaciones" data-remember hidden>
           <summary>Activaciones esperadas</summary>
           <div class="activaciones-body" id="activaciones-body"></div>

@@ -338,7 +338,7 @@ taskSelect.addEventListener("change", () => {
   numBlocksInput.min = 6;
   numBlocksInput.step = 2;
   numBlocksInput.value = standardBlocks;
-  numBlocksHint.textContent = `Estándar clínico: ${standardBlocks} bloques. Puedes pedir más: se repetirán según el modo elegido abajo.`;
+  numBlocksHint.textContent = `Estándar: ${standardBlocks}. Si pides más, los bloques se repiten.`;
 
   blockDurationInput.disabled = false;
   blockDurationInput.value = task.duracionEstandarBloque;
@@ -346,7 +346,7 @@ taskSelect.addEventListener("change", () => {
   stimuliPerBlockInput.disabled = false;
   stimuliPerBlockInput.min = 1;
   stimuliPerBlockInput.value = standardStimuli;
-  stimuliPerBlockHint.textContent = `Esta tarea tiene ${standardStimuli} imagen(es) por bloque de forma nativa.`;
+  stimuliPerBlockHint.textContent = `Estándar: ${standardStimuli} por bloque.`;
 
   repeatModeRandomCheckbox.disabled = false;
   repeatModeRandomCheckbox.checked = false; // cada tarea nueva arranca en loop por defecto
@@ -434,7 +434,7 @@ function updateRepeatModeAvailability(task, numBlocks, stimuliPerBlock) {
     ? numCycles > N
       ? `Se necesitan ${numCycles} bloques y esta tarea solo tiene ${N}: se repiten/mezclan bloques enteros.`
       : `Este bloque necesita ${stimuliPerBlock} imágenes y algunos solo tienen menos de forma nativa: se pide prestado del siguiente bloque.`
-    : "No hace falta repetir nada, pero puedes aleatorizar el orden dentro de cada bloque igual.";
+    : "";
 }
 
 function getSelectedRepeatMode() {
@@ -572,13 +572,13 @@ function renderSequenceItem(instance) {
   li.dataset.instanceId = instance.instanceId;
   const name = instance.label.replace(/[<>&"]/g, "");
   li.innerHTML = `
-    <span class="seq-status">${instanceNumber(instance)}</span>
+    <span class="seq-status seq-pos" title="Instancia ${instanceNumber(instance)} (así aparece en el reporte)"></span>
     <span class="task-title">${name}<small class="preload-state"></small></span>
-    <div class="move-buttons">
+    <div class="seq-acciones">
       <button class="btn-move btn-move-up" type="button" aria-label="Subir ${name}" title="Subir">${UI.icon("up")}</button>
       <button class="btn-move btn-move-down" type="button" aria-label="Bajar ${name}" title="Bajar">${UI.icon("down")}</button>
+      <button class="task-action-btn btn-remove" type="button" aria-label="Quitar ${name}" title="Quitar">${UI.icon("close")}</button>
     </div>
-    <button class="task-action-btn btn-remove" type="button" aria-label="Quitar ${name}" title="Quitar">${UI.icon("close")}</button>
   `;
 
   li.querySelector(".btn-move-up").addEventListener("click", (e) => moveInstance(li, -1, e.currentTarget));
@@ -715,15 +715,15 @@ function updateSequenceTotalLabel() {
   const imagesSec = sequence.reduce((sum, inst) => sum + inst.schedule.totalTaskMs / 1000, 0);
   const explainerPaths = sequence.map(explainerPathFor).filter(Boolean);
   if (explainerPaths.length === 0) {
-    sequenceTotalLabel.innerHTML = `Duración total estimada: <strong>${formatClock(imagesSec)}</strong>`;
+    sequenceTotalLabel.innerHTML = `Total <strong>${formatClock(imagesSec)}</strong>`;
+    sequenceTotalLabel.title = "Duración estimada de las imágenes";
     return;
   }
   const durations = explainerPaths.map((src) => VideoDurations.get(src));
   const explainersSec = durations.every((d) => d > 0) ? durations.reduce((a, b) => a + b, 0) : 0;
   const total = explainersSec > 0 ? formatClock(imagesSec + explainersSec) : "…";
-  sequenceTotalLabel.innerHTML =
-    `Duración total estimada: <strong>${total}</strong> ` +
-    `<span class="hint">(imágenes ${formatClock(imagesSec)} + explicativos ${formatClock(explainersSec)})</span>`;
+  sequenceTotalLabel.innerHTML = `Total <strong>${total}</strong>`;
+  sequenceTotalLabel.title = `Estimado: imágenes ${formatClock(imagesSec)} + explicativos ${formatClock(explainersSec)}`;
 }
 
 // ================== DESCARGA PREVIA DE LOS EXPLICATIVOS ==================
@@ -740,7 +740,7 @@ function explainerPreloadText(instance) {
   if (!src) return explainersEnabled ? "sin explicativo en este idioma" : "";
   const st = VideoCache.getState(src);
   if (!st) return "explicativo: en espera de descarga";
-  if (st.status === "ready") return "explicativo: listo sin conexión";
+  if (st.status === "ready") return "";
   if (st.status === "error") return "explicativo: no se pudo descargar, se usará internet";
   return `explicativo: descargando… ${Math.round(st.progress * 100)}%`;
 }
@@ -757,7 +757,7 @@ function refreshPreloadStatus() {
   }
   const ready = paths.filter((src) => VideoCache.getState(src)?.status === "ready").length;
   preloadStatus.textContent = ready === paths.length
-    ? "Todos los explicativos de la secuencia están descargados: la sesión funciona sin conexión."
+    ? "Explicativos listos sin conexión."
     : `Descargando explicativos: ${ready}/${paths.length} listos.`;
 }
 
@@ -1048,6 +1048,7 @@ function updateSequenceUI() {
   items.forEach((li, index) => {
     const locked = isInstanceCurrentlyPlaying(li.dataset.instanceId);
     li.classList.toggle("locked", locked);
+    li.classList.toggle("current", li.dataset.instanceId === currentInstanceId);
     li.querySelector(".btn-move-up").disabled = locked || index === 0;
     li.querySelector(".btn-move-down").disabled = locked || index === items.length - 1;
     li.querySelector(".task-action-btn").disabled = locked;
