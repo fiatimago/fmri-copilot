@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
-from . import pipeline, registro, studies, watch
+from . import informe, pipeline, registro, studies, watch
 from .fsf import TASK_CODES, design_for
 from .config import VERSION, settings
 
@@ -276,6 +276,32 @@ def realign_series(sid: str, series_id: str):
     pipeline.set_series(sid, series_id, status="alineando")
     pipeline.enqueue(sid, "align", series_id)
     return {"queued": True}
+
+
+@app.post("/studies/{sid}/series/{series_id}/export")
+def export_series(sid: str, series_id: str):
+    """Serie DICOM del mapa sobre la T1 (para Horos o el PACS)."""
+    meta = _get(sid)
+    _series(meta, series_id)
+    try:
+        pipeline.validate_export(meta, sid, series_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    if any(j["kind"] == "export" and j["series"] == series_id for j in pipeline.queued_for(sid)):
+        raise HTTPException(409, "Ya está en cola")
+    pipeline._set_export(sid, series_id, status="exportando")
+    pipeline.enqueue(sid, "export", series_id)
+    return {"queued": True}
+
+
+@app.get("/studies/{sid}/informe")
+def report_draft(sid: str):
+    """Borrador de informe en texto, armado con lo que ya está en study.json."""
+    from fastapi.responses import PlainTextResponse
+
+    meta = _get(sid)
+    return PlainTextResponse(informe.build(meta), headers={
+        "Content-Disposition": f'attachment; filename="informe_borrador_{sid}.txt"'})
 
 
 @app.post("/studies/{sid}/full")

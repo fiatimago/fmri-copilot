@@ -25,12 +25,12 @@ import time
 from pathlib import Path
 
 from . import fsf as fsfmod
-from . import lateralidad, paradigma, qc, registro, studies
+from . import exportar, lateralidad, paradigma, qc, registro, studies
 from .config import settings
 from .nifti import is_nifti, read_header
 from .series import _bids_key, classify_nifti, find_dicoms, guess_code, task_label
 
-PRIORITY = {"convert": 0, "feat": 1, "t1": 2, "align": 3, "full": 4}
+PRIORITY = {"convert": 0, "feat": 1, "t1": 2, "align": 3, "full": 4, "export": 5}
 BOLD_KINDS = ("bold", "bold_preproc")
 
 _queue: "queue.PriorityQueue[tuple[int, int, int]]" = queue.PriorityQueue()
@@ -236,6 +236,9 @@ def cancel(sid: str) -> bool:
 def _mark_cancelled(sid: str, job: dict) -> None:
     if not studies.exists(sid):
         return
+    if job["kind"] == "export":
+        _set_export(sid, job["series"], status="error", error="Exportación detenida")
+        return
     if job["series"]:
         try:
             set_series(sid, job["series"], status="cancelada", error=None)
@@ -290,6 +293,9 @@ def worker() -> None:
 
 
 def _mark_error(sid: str, job: dict, msg: str) -> None:
+    if job["kind"] == "export":  # la serie sigue lista; solo falla la exportación
+        _set_export(sid, job["series"], status="error", error=msg)
+        return
     if job["kind"] == "full":
         studies.update(sid, status="error", error=msg)
         studies.emit(sid, "status", status="error", error=msg)
@@ -844,4 +850,65 @@ def run_full_preproc(sid: str, payload: dict) -> list[tuple[dict, str, str]]:
     return prepared
 
 
-HANDLERS = {"convert": do_convert, "feat": do_feat, "t1": do_t1, "align": do_align, "full": do_full}
+# ---------------------------------------------------------------- exportar a DICOM
+
+def _set_export(sid: str, series_id: str, **state) -> None:
+    def fn(meta):
+        res = find_series(meta, series_id).get("result")
+        if res is not None:
+            res["export"] = state
+
+    studies.mutate(sid, fn)
+    studies.emit(sid, "series", id=series_id, export=state.get("status"))
+
+
+def export_source(meta: dict, sid: str) -> Path | None:
+    """Un DICOM de la T1 usada en la alineación (de ahí salen la geometría y los datos del estudio)."""
+    t1 = meta.get("t1") or {}
+    if t1.get("status") != "lista":
+        return None
+    try:
+        s = find_series(meta, t1["series"])
+    except KeyError:
+        return None
+    if s.get("source") != "dicom":
+        return None
+    first = find_dicoms(_series_dir(sid, s) / "dicom", limit=1)
+    return first[0] if first else None
+
+
+def validate_export(meta: dict, sid: str, series_id: str) -> None:
+    s = find_series(meta, series_id)
+    res = s.get("result") or {}
+    if s.get("kind") != "bold" or not res:
+        raise ValueError("Solo se exportan las BOLD que ya pasaron por FEAT")
+    if "t1" not in (res.get("views") or {}):
+        raise ValueError("Primero hay que alinear el mapa con la T1")
+    if not export_source(meta, sid):
+        raise ValueError("La T1 no llegó como DICOM: no hay de dónde tomar la geometría ni los datos del estudio")
+
+
+def do_export(sid: str, series_id: str, _payload: dict) -> None:
+    meta = studies.load(sid)
+    validate_export(meta, sid, series_id)
+    s = find_series(meta, series_id)
+    res = s["result"]
+    d = studies.study_dir(sid)
+    view = res["views"]["t1"]
+    label = label_of(s)
+    t0 = time.time()
+    studies.emit(sid, "log", stage=f"{series_id}:export", lines=[f"Exportando {label} a DICOM (mapa sobre la T1)…"])
+    summary = exportar.export_series(
+        d / view["bg"], d / view["map"], export_source(meta, sid),
+        _series_dir(sid, s) / "export" / f"{label}_dicom.zip",
+        thr=float(res.get("z_thresh") or 2.3), description=f"fMRI {label}",
+        series_number=9500 + int(s.get("number") or 0) % 100,
+    )
+    rel = str((_series_dir(sid, s) / "export" / f"{label}_dicom.zip").relative_to(d))
+    _set_export(sid, series_id, status="lista", zip=rel, seconds=round(time.time() - t0, 1), **summary)
+    studies.emit(sid, "log", stage=f"{series_id}:export",
+                 lines=[f"DICOM listo: serie {summary['series_number']}, {summary['slices']} cortes ({rel})"])
+
+
+HANDLERS = {"convert": do_convert, "feat": do_feat, "t1": do_t1, "align": do_align, "full": do_full,
+            "export": do_export}
