@@ -44,8 +44,11 @@ def mni_mask() -> Path:
     return fsldir() / "data" / "standard" / "MNI152_T1_2mm_brain_mask.nii.gz"
 
 
-def align_script(feat_dir: Path, t1_dir: Path, out: Path) -> str:
+def align_script(feat_dir: Path, t1_dir: Path | None, out: Path) -> str:
+    """Comandos para llevar el mapa de FEAT a la T1 y al MNI. Sin T1 (t1_dir=None), directo de la BOLD al MNI."""
     q = shlex.quote
+    if t1_dir is None:
+        return align_direct_script(feat_dir, out)
     f, t, o, mni, mask = (q(str(feat_dir)), q(str(t1_dir)), q(str(out)), q(str(mni_path())),
                           q(str(mni_mask())))
     return " && ".join([
@@ -67,6 +70,27 @@ def align_script(feat_dir: Path, t1_dir: Path, out: Path) -> str:
         f"fslmaths {o}/zstat_MNI -mas {mask} {o}/zstat_MNI",
         f"fslmaths {f}/stats/zstat1 -mas {o}/func_brain {o}/zstat_bold",
         # Clústeres en MNI para ver qué estructuras cubre cada uno.
+        f"( [ ! -f {f}/cluster_mask_zstat1.nii.gz ] || flirt -in {f}/cluster_mask_zstat1 -ref {mni} -applyxfm "
+        f"-init {o}/func2MNI.mat -interp nearestneighbour -out {o}/clusters_MNI )",
+    ])
+
+
+def align_direct_script(feat_dir: Path, out: Path) -> str:
+    """Sin T1 3D (por ejemplo, solo una T1 TSE 2D): example_func → MNI152 2 mm con 12 grados de libertad, como
+    FEAT cuando no tiene imagen estructural. Ubicación aproximada, suficiente para el atlas y la lateralidad."""
+    q = shlex.quote
+    f, o, mni, mask = q(str(feat_dir)), q(str(out)), q(str(mni_path())), q(str(mni_mask()))
+    return " && ".join([
+        "set -e",
+        f"rm -f {o}/thresh_T1.nii.gz {o}/zstat_T1.nii.gz {o}/func2T1.mat",
+        f"bet {f}/example_func {o}/func_brain -f 0.3",
+        f"flirt -in {o}/func_brain -ref {mni} -dof 12 -omat {o}/func2MNI.mat",
+        f"flirt -in {f}/thresh_zstat1 -ref {mni} -applyxfm -init {o}/func2MNI.mat -out {o}/thresh_MNI",
+        f"fslmaths {o}/thresh_MNI -mas {mask} {o}/thresh_MNI",
+        f"fslmaths {f}/thresh_zstat1 -mas {o}/func_brain {o}/thresh_bold",
+        f"flirt -in {f}/stats/zstat1 -ref {mni} -applyxfm -init {o}/func2MNI.mat -out {o}/zstat_MNI",
+        f"fslmaths {o}/zstat_MNI -mas {mask} {o}/zstat_MNI",
+        f"fslmaths {f}/stats/zstat1 -mas {o}/func_brain {o}/zstat_bold",
         f"( [ ! -f {f}/cluster_mask_zstat1.nii.gz ] || flirt -in {f}/cluster_mask_zstat1 -ref {mni} -applyxfm "
         f"-init {o}/func2MNI.mat -interp nearestneighbour -out {o}/clusters_MNI )",
     ])

@@ -120,3 +120,14 @@ def test_python_matches_js(code, task, hand, nvols):
     out = subprocess.run(["node", "-e", js, str(REPO / "docs" / "js" / "fsf.js"), str(FSF_DIR)],
                          capture_output=True, text=True, check=True).stdout
     assert fsf.fsf_for(FSF_DIR, fsf.design_for(nvols, 2.0), code) == out
+
+
+def test_design_for_manual_template():
+    d = fsf.design_for(120, 2.0, "150x30.fsf")  # 120 vol. no tienen plantilla automática
+    assert d == {"numBlocks": 8, "blockSeconds": 30, "npts": 120, "tr": 2.0, "template": "150x30.fsf", "manual": True}
+    assert fsf.design_for(100, 2.0, "100x20.fsf")["numBlocks"] == 10
+    assert "error" in fsf.design_for(100, 2.0, "otra.fsf")
+    assert "error" in fsf.design_for(100, 2.5, "100x20.fsf")
+    assert "error" in fsf.design_for(20, 2.0, "150x30.fsf")
+    # la plantilla elegida a mano pasa el mismo control que la automática (FEAT no cambia)
+    assert fsf.fsf_for(FSF_DIR, fsf.design_for(120, 2.0, "150x30.fsf"), "LH")

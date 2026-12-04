@@ -49,3 +49,12 @@ def test_atlas_labels_offsets(monkeypatch, tmp_path):
 def test_atlas_endpoint_rejects_unknown_names(api):
     assert api.get("/recursos/atlas/..%2Fetc").status_code == 404
     assert api.get("/recursos/atlas/otro/etiquetas").status_code == 404
+
+
+def test_align_without_t1_goes_straight_to_mni():
+    from pathlib import Path
+
+    s = registro.align_script(Path("/f.feat"), None, Path("/o"))
+    assert "-ref /t1" not in s and "T1_brain" not in s
+    assert "flirt -in /o/func_brain -ref" in s and "-dof 12 -omat /o/func2MNI.mat" in s
+    assert "/o/thresh_MNI" in s and "/o/zstat_MNI" in s and "clusters_MNI" in s

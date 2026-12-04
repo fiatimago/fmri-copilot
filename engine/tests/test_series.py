@@ -43,3 +43,11 @@ def test_scan_pairs_confounds_and_design(tmp_path, mk_nifti):
     assert by["T1w.nii.gz"]["kind"] == "anat"
     assert by["sub-01_task-lh_desc-confounds_timeseries.tsv"]["nvols"] == 100
     assert all(i["id"].startswith("s") for i in items)
+
+
+def test_t1_2d_is_skipped_with_a_note(tmp_path, mk_nifti):
+    from app.series import classify_nifti
+
+    p = mk_nifti(tmp_path / "t1_se_tra.nii.gz", (256, 232, 24), pixdim=(0.9, 0.9, 6.0, 1.0))
+    item = classify_nifti(p)
+    assert item["kind"] == "otro" and "T1 en 2D (cortes de 6.0 mm)" in item["skip_note"]

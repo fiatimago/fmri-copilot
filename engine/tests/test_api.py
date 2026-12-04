@@ -149,3 +149,27 @@ def test_errors_are_json(api, data_dir):
     assert r.status_code == 400 and r.json()["detail"] == "JSON inválido"
     assert api.get("/no-existe").status_code == 404
     assert api.request("PUT", "/health").status_code == 405
+
+
+def test_template_can_be_chosen_by_hand(monkeypatch, data_dir, api):
+    from app import studies
+    from app.config import settings
+
+    fsf = data_dir.parent / "fsf"
+    fsf.mkdir()
+    for n in ("100x20.fsf", "150x30.fsf"):
+        (fsf / n).write_text("x")
+    monkeypatch.setattr(settings, "fsf_dir", fsf)
+    queued = []
+    monkeypatch.setattr(main.pipeline, "enqueue", lambda sid, kind, series=None, payload=None: queued.append((kind, series)))
+    sid = api.post("/studies", json={}).json()["id"]
+    studies.mutate(sid, lambda m: m["series"].append(
+        {"id": "S07", "number": 7, "kind": "bold", "nvols": 120, "tr": 2.0, "path": "/x.nii.gz", "time": "",
+         "status": "pendiente", "code": "LH", "design": {"error": "120 volúmenes"}, "note": "120 volúmenes"}))
+    assert api.patch(f"/studies/{sid}/series/S07", json={"template": "otra.fsf"}).status_code == 422
+    r = api.patch(f"/studies/{sid}/series/S07", json={"template": "150x30.fsf"}).json()
+    assert r["template_manual"] == "150x30.fsf" and r["design"]["numBlocks"] == 8 and r["status"] == "en_cola"
+    assert r["code"] == "LH" and queued == [("feat", "S07")]
+    # volver a la automática: 120 vol. no tienen plantilla, queda pendiente con el motivo
+    r = api.patch(f"/studies/{sid}/series/S07", json={"template": ""}).json()
+    assert r["template_manual"] is None and r["status"] == "pendiente" and "error" in r["design"]

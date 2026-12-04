@@ -84,7 +84,8 @@ Las series que ya se procesaron **no se repiten**. Si llega una serie nueva mien
 
 La tabla **Series** muestra cada serie con su estado: *Llegando → En cola → Convirtiendo → FEAT → Alineando → Lista*. Cuando una BOLD está lista, el estado pasa a su veredicto: **Sirve**, **Revisar** o **Repetir**.
 
-- **Plantilla:** se elige solo por el número de volúmenes: 100 → 100x20, 150 → 150x30, 60 → 100x20 con 6 bloques. Si la serie tiene otro número de volúmenes, o el TR no es 2 s, la fila lo dice y no se procesa (guía de validación, paso 3.4).
+- **Plantilla:** por omisión es **Automática**, por el número de volúmenes: 100 → 100x20, 150 → 150x30, 60 → 100x20 con 6 bloques. En el menú de la fila se puede elegir otra plantilla a mano (por ejemplo, si la serie tiene otro número de volúmenes): FEAT vuelve a correr con esa plantilla, sin otros cambios. El TR tiene que ser 2 s (guía de validación, paso 3.4).
+- **Sin T1 3D:** si el estudio no tiene MPRAGE (por ejemplo, solo una T1 TSE en 2D, con cortes gruesos, que no sirve para alinear), cada mapa se lleva directo de la BOLD al MNI152 con 12 grados de libertad, como hace FEAT sin imagen estructural. Así igual hay vista MNI, atlas, lateralidad e informe, con ubicación aproximada; no hay vista Anatómica ni exportación a DICOM. Si después llega una T1 3D, todo se vuelve a alinear con ella.
 - **Tipo:** BOLD o Anatómica. La tarea se lee en el nombre de la serie; todas las BOLD se procesan, estén o no en la guía (grasping, finger tapping…). Internamente, la carpeta de FEAT lleva el código de la guía si el nombre lo trae (MOTOR_DER, LH…) o, si no, el nombre de la serie.
 - **Varias series de la misma tarea:** se procesan todas y cada una tiene su pestaña en Resultados. Nada se descarta.
 - **Error o detenida:** pulsa el botón de reintentar de la fila. **Detener** (arriba a la derecha) para lo que esté corriendo de este estudio.

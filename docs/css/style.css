@@ -2851,6 +2851,7 @@ input[type="radio"] {
 .pasos-estudio li[data-estado="curso"] { border-color: var(--st-run); color: var(--ink-strong); }
 .pasos-estudio li[data-estado="error"] { border-color: var(--st-err); color: var(--ink-strong); }
 .pasos-estudio li[data-estado="error"] .paso-n { background: var(--st-err-bg); color: var(--st-err); }
+.pasos-estudio li[data-estado="sin"] { border-color: var(--st-wait); color: var(--ink); }
 .pasos-estudio li[data-estado="info"] { border-color: var(--st-info); color: var(--ink-strong); }
 .pasos-estudio li[aria-current="step"] { background: var(--sheet-2); }
 .pasos-falta {
@@ -3066,6 +3067,12 @@ input[type="radio"] {
   font-size: var(--fs-sm);
   width: 17rem;
   max-width: 100%;
+}
+
+.tabla-series select.sel-plantilla {
+  width: auto;
+  min-width: 9rem;
+  font-family: var(--font-data);
 }
 
 .tabla-series .estado {
