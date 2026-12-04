@@ -88,6 +88,9 @@ La tabla **Series** muestra cada serie con su estado: *Llegando → En cola → 
 - **Tipo:** BOLD o Anatómica. La tarea se lee en el nombre de la serie; todas las BOLD se procesan, estén o no en la guía (grasping, finger tapping…). Internamente, la carpeta de FEAT lleva el código de la guía si el nombre lo trae (MOTOR_DER, LH…) o, si no, el nombre de la serie.
 - **Varias series de la misma tarea:** se procesan todas y cada una tiene su pestaña en Resultados. Nada se descarta.
 - **Error o detenida:** pulsa el botón de reintentar de la fila. **Detener** (arriba a la derecha) para lo que esté corriendo de este estudio.
+- **Paradigma distinto:** en los Siemens, el motor lee el paradigma guardado en el protocolo de la serie (bloques de reposo y tarea) y lo compara con el diseño de la plantilla. Si no coincide, la fila lo marca y la serie pasa a **Revisar**. Solo es un aviso: FEAT siempre usa la plantilla.
+
+Arriba de todo, la franja **Avance del estudio** muestra los 7 pasos (motor, series, T1, plantillas, FEAT, alineación, revisión) y, debajo, **qué falta** para seguir. Si al motor le falta algo (FSL, plantillas MNI, Docker…), ábrelo en **Motor local**: explica para qué sirve y trae un comando para copiar en la terminal de Ubuntu.
 
 ---
 
@@ -100,7 +103,9 @@ Hay una pestaña por serie, con su nombre (por ejemplo, *S07 · motor_mano_derec
    - **Anatómica**: la T1 del paciente;
    - **BOLD**: la imagen funcional (disponible apenas termina FEAT, como en la guía de validación).
 
-   El mapa se recorta al cerebro (máscara de la T1 o del MNI), así no aparecen manchas por fuera del borde. En la barra de arriba del visor están la escala de color y el **umbral z** (se arrastra): súbelo para dejar solo la activación más fuerte. Haz clic en el visor para mover el cursor.
+   El mapa se recorta al cerebro (máscara de la T1 o del MNI), así no aparecen manchas por fuera del borde. Al lado del visor están el **umbral z** (se arrastra: súbelo para dejar solo la activación más fuerte), la **opacidad** del color y **Solo clústeres de FEAT**: marcada, se ven solo los clústeres significativos, como en el reporte de FEAT; desmarcada, el mapa z completo con el umbral que elijas. Haz clic, arrastra o usa la rueda y las flechas para moverte por los cortes; el visor abre en el pico de activación.
+
+   **Lateralidad (LI).** Con el mapa en MNI, el panel muestra LI = (I − D) / (I + D) con los vóxeles activos de cada hemisferio (x < 0 es el izquierdo) y se recalcula al mover el umbral. Desde +0,2 es izquierda, hasta −0,2 derecha y en medio bilateral; con menos de 10 vóxeles no se calcula. Sirve, por ejemplo, para el lenguaje; en motor debe salir del lado contrario a la mano.
 
    Con el fondo **Atlas MNI**, al pasar el cursor por el mapa aparece debajo del visor qué hay en ese punto: coordenadas MNI, z, hemisferio y giro (Harvard-Oxford), área de Brodmann (Talairach) y área de Juelich. Por ejemplo: *MNI (−36, −18, 54) · z 12,3 · Izq. Precentral Gyrus · BA4 (motora primaria) · Juelich: Primary motor cortex BA4a*.
 2. **Movimiento.** Desplazamiento absoluto y relativo de cada volumen (MCFLIRT de FEAT) frente al **límite de 1,5 mm**.
@@ -129,6 +134,11 @@ El porcentaje es la probabilidad del atlas en ese punto. Los atlas de FSL rotula
 El veredicto es una ayuda, no reemplaza mirar el mapa. Si una tarea sale en **Repetir** o **Revisar**, avisa al radiólogo y al tecnólogo mientras el paciente sigue en el equipo. Si se repite, solo exporta la nueva serie a la misma carpeta.
 
 **Reporte de FEAT** abre el reporte completo, como siempre.
+
+### Exportar a DICOM e informe borrador
+
+- **Exportar a DICOM** (en cada pestaña, con la T1 alineada y llegada como DICOM): arma una serie con un corte por cada corte de la T1, el mapa en color sobre los grises, con la posición, la orientación y los datos del estudio de la T1 original. Se descarga como `.zip`; se abre en Horos o se manda al PACS, donde queda dentro del mismo estudio y se puede cruzar con las demás series. Es una imagen de apoyo: la descripción de la serie lo dice.
+- **Informe borrador** (arriba de Resultados): un `.txt` con Técnica, Hallazgos y Opinión. Trae lo que el motor ya midió (control de calidad, movimiento, paradigma, LI, clústeres con su área de Brodmann) y deja como `[completar]` lo que decide el radiólogo. Requiere revisión y firma.
 
 ---
 
