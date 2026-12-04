@@ -6,6 +6,7 @@ from app import main
 def client(monkeypatch):
     monkeypatch.setattr(main, "_tools", lambda: {"feat": True})
     monkeypatch.setattr(main.pipeline, "start_worker", lambda: None)
+    monkeypatch.setattr(main.watch, "start_thread", lambda: None)
     return TestClient(main.app)
 
 
@@ -47,11 +48,79 @@ def test_study_lifecycle_upload_and_delete(monkeypatch, data_dir, mk_nifti, tmp_
     assert c.get(f"/studies/{sid}").status_code == 404
 
 
-def test_run_rejects_lesion_in_full_mode(monkeypatch, data_dir):
+def test_full_mode_rejects_lesion_and_missing_t1(monkeypatch, data_dir):
     c = client(monkeypatch)
     sid = c.post("/studies", json={}).json()["id"]
-    r = c.post(f"/studies/{sid}/run", json={"mode": "completo", "lesion": True, "tasks": []})
+    r = c.post(f"/studies/{sid}/full", json={"lesion": True})
     assert r.status_code == 422 and "lesión" in r.json()["detail"]
+    r = c.post(f"/studies/{sid}/full", json={})
+    assert r.status_code == 422 and "T1" in r.json()["detail"]
+
+
+def test_watch_rejects_bad_folders(monkeypatch, data_dir, tmp_path):
+    c = client(monkeypatch)
+    monkeypatch.setattr(main.watch, "poll", lambda *a, **k: 0)
+    sid = c.post("/studies", json={}).json()["id"]
+    assert c.post(f"/studies/{sid}/watch", json={"path": str(tmp_path / "no")}).status_code == 400
+    assert c.post(f"/studies/{sid}/watch", json={"path": ""}).status_code == 400
+    assert c.post(f"/studies/{sid}/watch", json={"path": str(data_dir)}).status_code == 400
+    r = c.post(f"/studies/{sid}/watch", json={"path": str(tmp_path)})
+    assert r.status_code == 200 and r.json()["watch"]["active"] is True
+    assert c.get(f"/studies/{sid}").json()["live"]["watch"]["active"] is True
+    assert c.delete(f"/studies/{sid}/watch").json()["watch"]["active"] is False
+
+
+def test_series_edit_and_validity(monkeypatch, data_dir):
+    from app import studies
+
+    c = client(monkeypatch)
+    queued = []
+    monkeypatch.setattr(main.pipeline, "enqueue", lambda sid, kind, series=None, payload=None: queued.append((kind, series)))
+    sid = c.post("/studies", json={}).json()["id"]
+    base = {"kind": "bold", "nvols": 100, "tr": 2.0, "path": "/x.nii.gz", "time": "", "status": "lista",
+            "code": "LH", "design": {"npts": 100}}
+
+    def add(m):
+        m["series"] += [{**base, "id": "S05", "number": 5}, {**base, "id": "S08", "number": 8},
+                        {**base, "id": "S09", "number": 9, "code": None, "status": "pendiente", "note": "Elige la tarea"}]
+        main.pipeline.recompute_validity(m)
+
+    studies.mutate(sid, add)
+    assert c.patch(f"/studies/{sid}/series/S99", json={"valid": True}).status_code == 404
+    r = c.patch(f"/studies/{sid}/series/S05", json={"valid": True})
+    assert r.status_code == 200 and r.json()["valid"] is True
+    assert next(s for s in c.get(f"/studies/{sid}").json()["series"] if s["id"] == "S08")["valid"] is False
+    assert c.patch(f"/studies/{sid}/series/S09", json={"code": "ROSTROS"}).status_code == 422
+    r = c.patch(f"/studies/{sid}/series/S09", json={"code": "MENV"})
+    assert r.json()["status"] == "en_cola" and queued == [("feat", "S09")]
+    assert c.post(f"/studies/{sid}/series/S05/process").status_code == 200
+
+    # Mientras una serie se procesa no se cambia su tarea; una T1 descartada no se prepara.
+    def more(m):
+        m["series"] += [{**base, "id": "S10", "number": 10, "status": "alineando"},
+                        {"id": "S03", "number": 3, "kind": "anat", "path": "/t1.nii.gz", "status": "error", "time": ""},
+                        {"id": "S11", "number": 11, "kind": "anat", "path": "/t1b.nii.gz", "status": "lista", "time": ""}]
+        main.pipeline.recompute_validity(m)
+
+    studies.mutate(sid, more)
+    assert c.patch(f"/studies/{sid}/series/S10", json={"code": "MENV"}).status_code == 409
+    queued.clear()
+    r = c.post(f"/studies/{sid}/series/S03/process")
+    assert r.json() == {"queued": False} and queued == []
+
+
+def test_delete_busy_study_keeps_watching(monkeypatch, data_dir, tmp_path):
+    c = client(monkeypatch)
+    monkeypatch.setattr(main.watch, "poll", lambda *a, **k: 0)
+    sid = c.post("/studies", json={}).json()["id"]
+    c.post(f"/studies/{sid}/watch", json={"path": str(tmp_path)})
+    monkeypatch.setattr(main.pipeline, "busy_with", lambda: sid)
+    assert c.delete(f"/studies/{sid}").status_code == 409
+    assert c.get(f"/studies/{sid}").json()["live"]["watch"]["active"] is True
+
+
+def test_mni_resolution_is_checked(monkeypatch, data_dir):
+    assert client(monkeypatch).get("/recursos/mni?res=7").status_code == 400
 
 
 def test_windows_path_conversion():
@@ -68,6 +137,9 @@ def test_recover_after_restart(monkeypatch, data_dir):
     from app import studies
     meta = studies.new_study("x")
     studies.update(meta["id"], status="procesando")
-    studies.recover_after_restart()
+    studies.mutate(meta["id"], lambda m: m["series"].extend([{"id": "S04", "status": "feat"},
+                                                             {"id": "S05", "status": "lista"}]))
+    jobs = studies.recover_after_restart()
     after = studies.load(meta["id"])
     assert after["status"] == "error" and "reinició" in after["error"]
+    assert jobs == [(meta["id"], "S04", "feat")]

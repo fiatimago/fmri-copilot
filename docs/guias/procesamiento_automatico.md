@@ -4,8 +4,8 @@
 
 La página **Procesamiento** hace en este equipo, sin pegar comandos, lo mismo que la [Guía de procesamiento fMRI](#procesamiento) y la [Guía de validación](#validacion):
 
-- **Modo rápido:** toma la BOLD ya preprocesada por fMRIPrep y sus confounds, y corre FEAT con el diseño institucional. Si le das una BOLD **sin preprocesar** (DICOM o NIfTI de la validación en caliente), corre FEAT directo, sin confounds, como en la guía de validación.
-- **Modo completo:** DICOM o NIfTI → BIDS → fMRIPrep (paso 8A) → confounds → FEAT.
+- **En caliente (mientras el paciente está en el equipo):** vigila la carpeta donde exportas las series de syngo.via, separa cada serie, corre FEAT con la plantilla institucional (100x20 o 150x30) y muestra el mapa, el movimiento y si la señal siguió la tarea.
+- **Procesamiento completo:** con las series válidas, BIDS → fMRIPrep (paso 8A) → confounds → FEAT.
 
 Los datos **no salen del equipo**: el motor corre en Ubuntu (WSL) y solo escucha en `127.0.0.1`.
 
@@ -55,85 +55,101 @@ Abre la página **Procesamiento**. Arriba debe decir **Conectado** y cada herram
 
 ---
 
-## Paso 2 — Cargar los datos
+## Paso 2 — Vigilar la carpeta de exportación
 
-1. Escribe una **etiqueta** del estudio. Usa un código, **no el nombre del paciente**.
-2. Arrastra la carpeta del estudio a la zona punteada, o usa **Elegir carpeta**.
-   - Si los datos ya están en el equipo, abre **"O usar una carpeta que ya está en el equipo"** y pega la ruta (sirve `C:\...` o `/home/...`). Así no se copia nada.
-3. El motor convierte los DICOM con dcm2niix (mismos parámetros que la guía de validación) y muestra las **series detectadas**.
+Esta es la validación en caliente de la [Guía de validación](#validacion), pero sin terminal: cada serie se procesa sola apenas llega, mientras el paciente sigue en el equipo.
 
-### Qué datos poner según el modo
+1. Abre **Nuevo estudio** y escribe una **etiqueta**. Usa un código, **no el nombre del paciente**.
+2. En **Carpeta de exportación de syngo.via** pega la ruta donde exportas las series (la misma del paso 0 de la guía de validación, `C:\Users\TU_USUARIO\Documents\estudios\fmri\NAME\validacion`) y pulsa **Vigilar**.
+3. Desde syngo.via exporta cada serie a esa carpeta **a medida que se adquiere**: la T1 y cada BOLD. No hace falta separarlas en carpetas: el motor las separa solo.
 
-| Modo | Qué arrastrar |
-|---|---|
-| Rápido | La carpeta `fmriprep_output/sub-01/func/` (las `..._space-MNI152NLin6Asym_res-2_desc-preproc_bold.nii.gz` con sus `..._desc-confounds_timeseries.tsv`). |
-| Rápido (validación en caliente) | Las BOLD exportadas de syngo.via (DICOM) o ya convertidas a NIfTI. |
-| Completo | El export de syngo.via con la **anatómica T1** y las **BOLD**. |
+El sello **Vigilando** dice cuándo revisó la carpeta por última vez. El motor nunca escribe ni borra nada en esa carpeta.
+
+> **También puedes arrastrar** series o carpetas a la zona punteada (por ejemplo, si exportaste a otra parte o si traes la BOLD de fMRIPrep con sus confounds). Entran por el mismo camino.
+
+### Qué hace el motor con cada serie
+
+1. **Espera a que termine de llegar.** Lee solo la cabecera DICOM de cada archivo (número y descripción de la serie, sin el nombre del paciente). Cuando pasan 15 segundos sin archivos nuevos de esa serie, la da por completa.
+2. **La separa** en su propia carpeta: `series/S07_ep2d_bold_motor_mano_derecha/`.
+3. **La convierte** con dcm2niix, con los mismos parámetros de la guía de validación.
+4. **Reconoce la tarea** por el nombre de la serie y **elige la plantilla** por el número de volúmenes (tabla 3.1 de la guía de validación): 100 → `100x20.fsf`, 150 → `150x30.fsf`, 60 → `100x20.fsf` con 6 bloques.
+5. **Corre FEAT** con la plantilla institucional. El resultado sobre la BOLD está listo en cerca de 1 minuto.
+6. **Alinea** el mapa a la T1 del paciente y al MNI152 (ver "Diferencias con la guía manual"). Con la T1, esto toma unos segundos por tarea.
+
+Las series que ya se procesaron **no se repiten**. Si llega una serie nueva mientras corre FEAT, espera su turno.
 
 ---
 
 ## Paso 3 — Revisar las series
 
-Para cada BOLD revisa:
+La tabla **Series** muestra cada serie con su estado: *Llegando → En cola → Convirtiendo → FEAT → Alineando → Lista*. Cuando una BOLD está lista, el estado pasa a su veredicto: **Sirve**, **Revisar** o **Repetir**.
 
-- **Tarea:** se adivina por el nombre de la serie; corrígela si hace falta. El código (MOTOR_DER, MOTOR_IZQ, MENV, MEV, LH, LVV) es el mismo de la guía de procesamiento.
-- **Diseño:** bloques × segundos. Se propone según los volúmenes (100 → 10 × 20 s, 150 → 10 × 30 s, 60 → 6 × 20 s). Si el diseño no da los mismos volúmenes que la serie, la fila lo dice y no deja procesar.
-- **Confounds:** en el modo rápido con BOLD preprocesada son obligatorios; el motor los empareja solos si los cargas junto con la BOLD (mismo `sub-..._task-...`).
-
-En el modo completo elige también la **anatómica T1**.
+- **Tarea:** si el nombre de la serie no dice qué tarea es, la fila pide **elegirla** y procesa en cuanto la eliges. Si la tarea quedó mal, cámbiala: FEAT se vuelve a correr.
+- **Plantilla:** si la serie no tiene 100, 150 o 60 volúmenes, o el TR no es 2 s, la fila lo dice y no se procesa (misma regla de la guía de validación, paso 3.4).
+- **Repeticiones:** si se repite una tarea, la serie **más reciente** queda como **Válida** y la anterior como descartada. Para quedarte con otra, pulsa **Usar esta** en su fila. Las dos quedan procesadas y puedes compararlas en Resultados.
+- **Error o detenida:** pulsa el botón de reintentar de la fila. **Detener** (arriba a la derecha) para lo que esté corriendo de este estudio.
 
 ---
 
-## Paso 4 — Procesar
+## Paso 4 — Revisar los resultados
 
-1. Elige **Rápido** o **Completo**.
-2. Elige **Sin lesión** o **Con lesión**.
-   - **Con lesión** el modo completo no aplica: la segmentación y el registro ANTs (pasos 5–7 de la guía de procesamiento) son manuales, y fMRIPrep va con el bloque 8B. Después usa el modo rápido con esa salida.
-3. Clic en **Procesar**.
+Hay una pestaña por tarea. Si la tarea se repitió, el selector de la derecha cambia entre la serie válida y la descartada.
 
-En **Progreso** aparece cada etapa con su tiempo, y en **Registro de comandos** lo que el motor está ejecutando. Puedes **Cancelar** en cualquier momento.
+1. **Visor.** El mapa z umbralizado de FEAT sobre:
+   - **Atlas MNI**: el MNI152 de FSL;
+   - **Anatómica**: la T1 del paciente;
+   - **BOLD**: la imagen funcional (disponible apenas termina FEAT, como en la guía de validación).
+
+   Arriba a la derecha están la escala de color y el **umbral**: súbelo para ver solo lo más significativo. Haz clic en el visor para mover el cursor.
+2. **Movimiento.** Desplazamiento absoluto y relativo de cada volumen (MCFLIRT de FEAT) frente al **límite de 1,5 mm**.
+3. **Seguimiento de la tarea.** La señal del clúster principal frente al modelo de bloques. Las franjas claras son los bloques de activación. Debe subir en cada bloque, igual que la gráfica temporal del reporte de FEAT.
+4. **Indicadores y veredicto:**
+
+| Indicador | Qué mide | Cuándo avisa |
+|---|---|---|
+| Movimiento máximo | Desplazamiento absoluto mayor | > 1,5 mm → **Repetir** |
+| Movimientos bruscos | Volúmenes con salto > 0,5 mm respecto al anterior | más de 3 → Revisar |
+| Movimiento ligado a la tarea | Correlación entre el movimiento y los bloques | \|r\| > 0,3 con más de 0,25 mm → Revisar (puede crear activación falsa) |
+| Señal sigue el diseño | Correlación entre la señal del clúster principal y el modelo | r < 0,3 o sin clúster → Revisar |
+| Activación | Clústeres significativos (z > 2,3, p < 0,01) y z máximo | sin clústeres → Revisar |
+
+Debajo aparece la **ubicación de los picos** en MNI según el atlas Harvard-Oxford, para confirmar que la activación está donde se espera para el paradigma (ver la guía de entrevista).
+
+El veredicto es una ayuda, no reemplaza mirar el mapa. Si una tarea sale en **Repetir** o **Revisar**, avisa al radiólogo y al tecnólogo mientras el paciente sigue en el equipo. Si se repite, solo exporta la nueva serie a la misma carpeta.
+
+**Reporte de FEAT** abre el reporte completo, como siempre.
+
+---
+
+## Paso 5 — Procesamiento completo (opcional)
+
+Al final del estudio, **Procesamiento completo** corre fMRIPrep (paso 8A) → confounds → FEAT con la T1 y las BOLD **válidas**. Los resultados se ven igual, en espacio MNI.
+
+- **Con lesión** no aplica: la segmentación y el registro ANTs (pasos 5–7 de la guía de procesamiento) son manuales, y fMRIPrep va con el bloque 8B. Después arrastra a la página la BOLD de fMRIPrep con sus confounds.
+- Tarda de 1 a 2 horas. Si el equipo se suspende, fMRIPrep se detiene: desactiva la suspensión mientras procesa.
 
 ### Tiempos medidos
 
-Medidos en un portátil con WSL (8 núcleos, 11 GB de RAM para Ubuntu) con datos públicos anonimizados (OpenNeuro ds000114, tarea motora recortada a 100 volúmenes, TR 2 s), una tarea:
+Portátil con WSL (8 núcleos, 11 GB de RAM para Ubuntu), datos públicos anonimizados (OpenNeuro ds000114, BOLD de 100 volúmenes, 64 × 64 × 30):
 
-| Modo | Etapa | Tiempo |
-|---|---|---|
-| Rápido, BOLD de fMRIPrep (MNI 2 mm) | confounds | 1 s |
-| | FEAT | 7 min 34 s |
-| | **total por tarea** | **≈ 7,5 min** |
-| Rápido, validación en caliente (BOLD sin preprocesar, 64 × 64 × 30) | FEAT | 52 s |
-| Completo | BIDS + validador | 2 s |
-| | fMRIPrep (8A) | ≈ 2 h de trabajo efectivo* |
-| | confounds + FEAT | ≈ 7,5 min por tarea |
-
-\* La corrida de prueba marcó 8 h 45 min porque el equipo se suspendió durante la noche: **si el equipo se suspende, fMRIPrep se detiene**. Para el modo completo, desactiva la suspensión mientras procesa.
-
-Con varias tareas, las de FEAT se procesan una tras otra: calcula unos 7,5 minutos por cada una.
-
----
-
-## Paso 5 — Revisar los resultados
-
-Para cada tarea:
-
-1. **Movimiento:** la gráfica muestra el desplazamiento absoluto y relativo (MCFLIRT de FEAT) frente al **corte de 1,5 mm**. Con datos de fMRIPrep también aparece el FD (framewise displacement). El sello dice si pasó.
-2. **Mapa:** el visor muestra `thresh_zstat1` sobre el MNI152 de 2 mm (o sobre la imagen funcional en la validación en caliente). Haz clic para mover el cursor.
-3. **Reporte de FEAT:** ábrelo y revisa, como siempre, que no haya errores, que la señal siga el diseño de bloques y que las activaciones sean las esperadas.
-
-Si una tarea **no pasa**, avisa al radiólogo y al tecnólogo (si el paciente sigue en el equipo) para decidir si se repite.
+| Etapa | Tiempo |
+|---|---|
+| FEAT sobre la BOLD (validación en caliente) | ≈ 55 s por tarea |
+| Preparar la T1 (una vez por estudio) | ≈ 30 s |
+| Alinear cada tarea a la T1 y al MNI | ≈ 5–10 s |
+| Modo completo: fMRIPrep (8A) | ≈ 2 h de trabajo efectivo |
+| Modo completo: confounds + FEAT en MNI | ≈ 7,5 min por tarea |
 
 Los archivos quedan en la carpeta del motor:
 
 ```
 ~/fmri-copilot/estudios/<id>/
-├── input/              ← lo que subiste
-├── nifti/              ← DICOM convertidos
-├── bids_output/        ← (modo completo)
-├── fmriprep_output/    ← (modo completo)
-├── confounds/
-├── feat/MOTOR_DER.feat/  ← report.html, thresh_zstat1.nii.gz…
-└── logs/               ← un registro por etapa
+├── series/
+│   ├── S03_t1_mprage_sag/        ← dicom/, nifti/, logs/
+│   └── S07_ep2d_bold_motor.../   ← dicom/, nifti/, feat/MOTOR_DER.feat, reg/, logs/
+├── reg/S03/                      ← T1 preparada y su paso al MNI
+├── bids_output/  fmriprep_output/  feat/   ← (modo completo)
+└── logs/
 ```
 
 La **conversión a DICOM** y el envío a syngo.via / AGFA siguen el paso 11 de la guía de procesamiento.
@@ -142,7 +158,7 @@ La **conversión a DICOM** y el envío a syngo.via / AGFA siguen el paso 11 de l
 
 ## Paso 6 — Borrar el estudio
 
-Cuando termines (y hayas guardado lo que va a InvesNeuro), usa **Borrar estudio** en la página. Pide confirmación y **no se puede deshacer**. Solo borra lo que guardó el motor: las carpetas usadas "sin copiar" no se tocan.
+Cuando termines (y hayas guardado lo que va a InvesNeuro), borra el estudio con el icono de papelera en **Estudios en este equipo**. Pide confirmación y **no se puede deshacer**. Solo borra lo que guardó el motor: la carpeta de exportación no se toca.
 
 ---
 
@@ -150,9 +166,16 @@ Cuando termines (y hayas guardado lo que va a InvesNeuro), usa **Borrar estudio*
 
 El motor sigue la guía; estos cambios son solo los necesarios para correr sin terminal ni ventanas:
 
-- **BIDS:** en lugar de bidscoin (necesita su ventana), el motor copia la T1 y las BOLD elegidas a `bids_output/sub-01/` y escribe en el JSON el nombre de la tarea y el TR. La etiqueta BIDS es el código sin guion bajo (MOTOR_DER → `motorder`). También escribe `dataset_description.json` y el `.bidsignore` del paso 6, y corre el validador BIDS del paso 4: los avisos no lo detienen, los errores sí.
+- **Separación de series:** en lugar de exportar cada serie a mano a su carpeta, el motor las agrupa por su identificador DICOM y copia cada una a la suya. Los archivos se renombran (`00001.dcm`…) para que el nombre del paciente no quede en las rutas.
+- **FEAT:** se escribe el `.fsf` final a partir de la plantilla institucional, con las rutas reales, y se corre `feat archivo.fsf`, sin la ventana de seguimiento. Solo cambian los campos que cambia la GUI al cargar la BOLD.
+- **Alineación para el visor (no está en la guía):** para ver el mapa sobre la T1 y el MNI, después de FEAT se hace lo mínimo:
+  - una vez por estudio: `fslreorient2std`, `robustfov`, `bet` y `flirt` de la T1 al MNI152 de 2 mm (12 grados de libertad);
+  - por tarea: `bet` de `example_func`, `flirt` a la T1 (6 grados de libertad) y `flirt -applyxfm` del mapa `thresh_zstat1` a la T1 y al MNI.
+
+  El análisis de FEAT no cambia: corre en el espacio de la BOLD, como en la guía de validación. Es una alineación lineal pensada para revisar en caliente; el resultado clínico sale del procesamiento completo.
+- **Indicadores y veredicto:** se calculan con los archivos que deja FEAT (`mc/`, `design.mat`, `tsplot/`, `cluster_zstat1.txt`). La ubicación de los picos usa `img2stdcoord` y `atlasquery`.
+- **BIDS (modo completo):** en lugar de bidscoin (necesita su ventana), el motor copia la T1 y las BOLD válidas a `bids_output/sub-01/` y escribe en el JSON el nombre de la tarea y el TR. La etiqueta BIDS es el código sin guion bajo (MOTOR_DER → `motorder`). También escribe `dataset_description.json` y el `.bidsignore` del paso 6, y corre el validador BIDS del paso 4: los avisos no lo detienen, los errores sí.
 - **Docker:** sin `-ti`, con un nombre para poder cancelar, y con `PYTHONUNBUFFERED=1` para ver el progreso en vivo. Los permisos se devuelven con un contenedor de la misma imagen de fMRIPrep (`chown`) en vez de `sudo chown`.
-- **FEAT:** se escribe el `.fsf` final con las rutas reales y se corre `feat archivo.fsf`, sin la ventana de seguimiento.
 
 ---
 
@@ -161,6 +184,9 @@ El motor sigue la guía; estos cambios son solo los necesarios para correr sin t
 | Síntoma | Qué hacer |
 |---|---|
 | La página dice **No responde** | Revisa que la ventana del motor siga abierta. Si Chrome bloqueó el acceso a la red local, permítelo en el candado de la barra de direcciones. |
+| El sello dice **Sin acceso** | La ruta no existe o se movió. Pulsa **Dejar de vigilar** y vuelve a pegarla. |
+| Una serie se queda en **Llegando** | syngo.via sigue exportando, o la exportación se cortó. Cuando pasen 15 s sin archivos nuevos, continúa sola. |
 | Una herramienta dice **falta** | FSL: revisa que el entorno de la guía de instalación se cargue y que `echo $FSLDIR` muestre la ruta. bioimg: `FMRI_CONDA_SH` en `engine/.env`. fMRIPrep: `docker images`. |
-| "el diseño da X volúmenes y la serie tiene Y" | Elegiste otra serie o el diseño equivocado (misma regla de la guía de validación, paso 3.4). |
+| "N volúmenes: no corresponde a 100x20…" | La serie se cortó o no es una tarea institucional (misma regla de la guía de validación, paso 3.4). Repite la serie o descártala. |
+| No aparecen **Atlas MNI** ni **Anatómica** | Falta exportar la T1, o su preparación falló: reintenta desde su fila. El resultado sobre la BOLD sigue sirviendo. |
 | fMRIPrep falla | Abre **Registro de comandos** y el archivo `logs/fmriprep.log` del estudio. Lo primero: reiniciar WSL (ver la guía de procesamiento). |

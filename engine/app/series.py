@@ -22,8 +22,10 @@ BOLD_HINT = re.compile(r"bold|ep2d|fmri|epi|func", re.I)
 PREPROC_MNI = "space-MNI152NLin6Asym_res-2_desc-preproc_bold"
 CONFOUNDS_TSV = "_desc-confounds_timeseries.tsv"
 
-# Diseño probable según el número de volúmenes (guía de validación, tabla 3.1).
-DESIGN_BY_NVOLS = {100: (10, 20), 150: (10, 30), 60: (6, 20)}
+from .fsf import DESIGN_BY_NVOLS  # noqa: E402  (guía de validación, tabla 3.1)
+
+# Series que Siemens deriva de la BOLD y que la guía no usa.
+DERIVED_HINT = re.compile(r"moco|\bt-?maps?\b|ttest|mean_?&|physio", re.I)
 
 DICOM_EXTS = {".dcm", ".ima", ""}
 
@@ -65,6 +67,16 @@ def guess_task(name: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+def task_code(task: str | None, hand: str | None) -> str | None:
+    if task == "muni":
+        return "MOTOR_IZQ" if hand == "izq" else "MOTOR_DER"
+    return task.upper() if task in ("menv", "mev", "lh", "lvv") else None
+
+
+def guess_code(name: str) -> str | None:
+    return task_code(*guess_task(name))
+
+
 def _sidecar(path: Path) -> dict:
     js = Path(strip_ext(path) + ".json")
     if js.is_file():
@@ -96,7 +108,9 @@ def classify_nifti(path: Path) -> dict:
         "hand": None,
         "design": None,
     }
-    if hdr["ndim"] >= 4 and hdr["nvols"] >= 10:
+    if DERIVED_HINT.search(label):
+        item["kind"] = "otro"
+    elif hdr["ndim"] >= 4 and hdr["nvols"] >= 10:
         item["kind"] = "bold_preproc" if PREPROC_MNI in name else ("bold_preproc_otro" if "desc-preproc_bold" in name else "bold")
         task, hand = guess_task(label)
         item["task"], item["hand"] = task, hand

@@ -1,13 +1,18 @@
-"""Pipeline: detección de series, modo rápido y modo completo.
+"""Pipeline: cada serie se procesa sola apenas llega (validación en caliente) y, al final, el modo completo.
 
-Fuente de verdad de los comandos: docs/guias/procesamiento_fmri.md y docs/guias/validacion_equipo.md.
-Diferencias necesarias para correr sin terminal ni GUI (documentadas en la guía procesamiento_automatico.md):
-  - `docker run` sin `-ti` y con `--name` para poder cancelar;
-  - después de Docker, los permisos se devuelven con `chown` dentro del mismo contenedor (en vez de `sudo chown`);
-  - FEAT se corre con `feat archivo.fsf`, sin DISPLAY y sin featwatcher.
+Fuente de verdad de los comandos: docs/guias/validacion_equipo.md y docs/guias/procesamiento_fmri.md.
+Diferencias necesarias para correr sin terminal ni GUI (documentadas en procesamiento_automatico.md):
+  - FEAT se corre con `feat archivo.fsf`, sin DISPLAY y sin featwatcher;
+  - después de FEAT, una alineación mínima (registro.py) para ver el mapa sobre la T1 y el MNI152;
+  - `docker run` sin `-ti` y con `--name` para poder cancelar; los permisos se devuelven con `chown`
+    dentro del mismo contenedor (en vez de `sudo chown`).
+
+Trabajos por serie, en un solo trabajador (FEAT ocupa toda la CPU), por prioridad:
+  convertir (dcm2niix) → FEAT → preparar T1 → alinear → modo completo.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import queue
@@ -20,14 +25,19 @@ import time
 from pathlib import Path
 
 from . import fsf as fsfmod
-from . import studies
+from . import qc, registro, studies
 from .config import settings
-from .nifti import read_header
-from .series import find_dicoms, scan_niftis
+from .nifti import is_nifti, read_header
+from .series import _bids_key, classify_nifti, guess_code
 
-_queue: "queue.Queue[tuple[str, str, dict]]" = queue.Queue()
-_current: dict = {"sid": None, "proc": None, "container": None, "cancel": False}
-_queued_cancel: set[str] = set()  # estudios cancelados mientras esperaban en la cola
+PRIORITY = {"convert": 0, "feat": 1, "t1": 2, "align": 3, "full": 4}
+BOLD_KINDS = ("bold", "bold_preproc")
+
+_queue: "queue.PriorityQueue[tuple[int, int, int]]" = queue.PriorityQueue()
+_jobs: dict[int, dict] = {}          # trabajos en cola (id → {sid, kind, series})
+_dropped: set[int] = set()
+_seq = itertools.count(1)
+_current: dict = {"sid": None, "kind": None, "series": None, "proc": None, "container": None, "cancel": False}
 _cur_lock = threading.Lock()
 
 
@@ -57,11 +67,13 @@ def bioimg(cmd: str) -> str:
     return f"source {shlex.quote(str(settings.conda_sh))} && conda activate {shlex.quote(settings.bioimg_env)} && {cmd}"
 
 
-def run_cmd(sid: str, stage: str, cmd: str, *, login: bool = False, container: str | None = None, log_name: str | None = None) -> int:
-    """Corre un comando en bash, transmite cada línea como evento y la guarda en logs/<stage>.log."""
+def run_cmd(sid: str, stage: str, cmd: str, *, login: bool = False, container: str | None = None,
+            log_path: Path | None = None) -> int:
+    """Corre un comando en bash, transmite cada línea como evento y la guarda en el log del trabajo."""
     if _current["cancel"]:
         raise Cancelled()
-    log_path = studies.study_dir(sid) / "logs" / f"{log_name or stage.replace(':', '_')}.log"
+    log_path = log_path or studies.study_dir(sid) / "logs" / f"{stage.replace(':', '_')}.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
     argv = ["bash", "-lc" if login else "-c", cmd]
     studies.emit(sid, "cmd", stage=stage, cmd=cmd)
     with open(log_path, "a", encoding="utf-8") as log:
@@ -105,7 +117,7 @@ def _kill(proc, container) -> None:
 
 
 class Stage:
-    """Contexto que mide el tiempo de una etapa y lo guarda en study.json."""
+    """Etapa del modo completo: mide el tiempo y lo guarda en study.json (stages)."""
 
     def __init__(self, sid: str, key: str, label: str):
         self.sid, self.key, self.label = sid, key, label
@@ -125,6 +137,7 @@ class Stage:
     def __exit__(self, exc_type, exc, tb):
         secs = round(time.time() - self.t0, 1)
         status = "ok" if exc_type is None else ("cancelado" if exc_type is Cancelled else "error")
+
         def close(meta):
             for s in meta["stages"]:
                 if s["key"] == self.key:
@@ -139,253 +152,349 @@ class Stage:
         return False
 
 
+# ---------------------------------------------------------------- series en study.json
+
+def find_series(meta: dict, series_id: str) -> dict:
+    for s in meta.get("series", []):
+        if s["id"] == series_id:
+            return s
+    raise KeyError(series_id)
+
+
+def set_series(sid: str, series_id: str, **changes) -> dict:
+    """Actualiza una serie y avisa a la página."""
+    out: dict = {}
+
+    def fn(meta):
+        s = find_series(meta, series_id)
+        s.update(changes)
+        if "status" in changes:
+            recompute_validity(meta)
+        out.update(s)
+
+    studies.mutate(sid, fn)
+    studies.emit(sid, "series", id=series_id, status=out.get("status"))
+    return out
+
+
+def _time_step(sid: str, series_id: str, step: str, seconds: float) -> None:
+    def fn(meta):
+        s = find_series(meta, series_id)
+        s.setdefault("times", {})[step] = round(seconds, 1)
+
+    studies.mutate(sid, fn)
+
+
+def _sort_key(s: dict):
+    return (s.get("number") or 0, s.get("time") or "", s["id"])
+
+
+def recompute_validity(meta: dict) -> None:
+    """En cada tarea (y en la T1) vale una sola serie: la elegida a mano o, si no, la más reciente."""
+    choice = meta.setdefault("valid_choice", {})
+    groups: dict[str, list[dict]] = {}
+    for s in meta.get("series", []):
+        s["valid"], s["repeats"] = None, 0
+        if s.get("status") in ("error", "omitida", "llegando"):
+            continue
+        key = "T1" if s.get("kind") == "anat" else (s.get("code") if s.get("kind") in BOLD_KINDS else None)
+        if key:
+            groups.setdefault(key, []).append(s)
+    for key, items in groups.items():
+        items.sort(key=_sort_key)
+        ids = [s["id"] for s in items]
+        # Una repetición que no se puede procesar (volúmenes que no cuadran) no desplaza a la buena.
+        usable = [s["id"] for s in items if not (s.get("design") or {}).get("error")]
+        chosen = choice.get(key) if choice.get(key) in ids else (usable or ids)[-1]
+        for s in items:
+            s["valid"] = s["id"] == chosen
+            s["repeats"] = len(items)
+
+
+def valid_t1(meta: dict) -> dict | None:
+    return next((s for s in meta.get("series", []) if s.get("kind") == "anat" and s.get("valid")), None)
+
+
 # ---------------------------------------------------------------- cola de trabajos
 
-def enqueue(sid: str, kind: str, payload: dict | None = None) -> None:
-    studies.update(sid, status="en_cola", error=None)
-    studies.emit(sid, "status", status="en_cola")
-    _queue.put((sid, kind, payload or {}))
+def enqueue(sid: str, kind: str, series: str | None = None, payload: dict | None = None) -> bool:
+    """Encola un trabajo. Si ya hay uno igual esperando, no se repite."""
+    with _cur_lock:
+        for j in _jobs.values():
+            if (j["sid"], j["kind"], j["series"]) == (sid, kind, series):
+                return False
+        jid = next(_seq)
+        _jobs[jid] = {"sid": sid, "kind": kind, "series": series, "payload": payload or {}}
+    _queue.put((PRIORITY[kind], jid, jid))
+    return True
 
 
 def cancel(sid: str) -> bool:
+    """Detiene lo que esté corriendo de este estudio y saca de la cola sus trabajos pendientes."""
+    dropped = []
     with _cur_lock:
-        if _current["sid"] != sid:
-            # Todavía en la cola: se marca para saltarlo cuando le toque.
-            try:
-                queued = studies.load(sid).get("status") == "en_cola"
-            except KeyError:
-                queued = False
-            if queued:
-                _queued_cancel.add(sid)
-                studies.update(sid, status="cancelado")
-                studies.emit(sid, "status", status="cancelado")
-            return queued
-        _current["cancel"] = True
-        proc, container = _current["proc"], _current["container"]
-    _kill(proc, container)
-    return True
+        for jid, j in list(_jobs.items()):
+            if j["sid"] == sid:
+                _dropped.add(jid)
+                dropped.append(j)
+                del _jobs[jid]
+        running = _current["sid"] == sid
+        if running:
+            _current["cancel"] = True
+            proc, container = _current["proc"], _current["container"]
+    for j in dropped:
+        _mark_cancelled(sid, j)
+    if running:
+        _kill(proc, container)
+    return running or bool(dropped)
+
+
+def _mark_cancelled(sid: str, job: dict) -> None:
+    if not studies.exists(sid):
+        return
+    if job["series"]:
+        try:
+            set_series(sid, job["series"], status="cancelada", error=None)
+        except KeyError:
+            pass
+    elif job["kind"] == "full":
+        studies.update(sid, status="cancelado")
+        studies.emit(sid, "status", status="cancelado")
 
 
 def busy_with() -> str | None:
     return _current["sid"]
 
 
+def current_job() -> dict | None:
+    with _cur_lock:
+        if not _current["sid"]:
+            return None
+        return {k: _current[k] for k in ("sid", "kind", "series")}
+
+
+def queued_for(sid: str) -> list[dict]:
+    with _cur_lock:
+        return [{"kind": j["kind"], "series": j["series"]} for j in _jobs.values() if j["sid"] == sid]
+
+
 def worker() -> None:
     while True:
-        sid, kind, payload = _queue.get()
-        if sid in _queued_cancel or not studies.exists(sid):
-            _queued_cancel.discard(sid)
+        _, _, jid = _queue.get()
+        with _cur_lock:
+            job = _jobs.pop(jid, None)
+            skip = jid in _dropped or job is None or not studies.exists(job["sid"])
+            _dropped.discard(jid)
+            if not skip:
+                _current.update(sid=job["sid"], kind=job["kind"], series=job["series"], cancel=False)
+        if skip:
             _queue.task_done()
             continue
-        with _cur_lock:
-            _current.update(sid=sid, cancel=False)
+        sid, kind, series_id = job["sid"], job["kind"], job["series"]
         try:
-            studies.update(sid, status="procesando")
-            studies.emit(sid, "status", status="procesando")
-            if kind == "scan":
-                do_scan(sid)
-                final = "listo"
-            else:
-                do_run(sid, payload)
-                final = "terminado"
-            studies.update(sid, status=final)
-            studies.emit(sid, "status", status=final)
+            HANDLERS[kind](sid, series_id, job["payload"])
         except Cancelled:
-            studies.update(sid, status="cancelado")
-            studies.emit(sid, "status", status="cancelado")
+            _mark_cancelled(sid, job)
         except Exception as exc:  # noqa: BLE001 — cualquier fallo se informa en la página
-            if studies.exists(sid):  # si se borró mientras corría, no hay a quién avisar
+            if studies.exists(sid):
                 msg = str(exc) if not isinstance(exc, KeyError) else f"Error interno del motor (KeyError {exc})"
-                studies.update(sid, status="error", error=msg)
-                studies.emit(sid, "status", status="error", error=msg)
+                _mark_error(sid, job, msg)
         finally:
             with _cur_lock:
-                _current.update(sid=None, proc=None, container=None, cancel=False)
+                _current.update(sid=None, kind=None, series=None, proc=None, container=None, cancel=False)
             _queue.task_done()
+
+
+def _mark_error(sid: str, job: dict, msg: str) -> None:
+    if job["kind"] == "full":
+        studies.update(sid, status="error", error=msg)
+        studies.emit(sid, "status", status="error", error=msg)
+        return
+    if job["kind"] == "t1":
+        studies.mutate(sid, lambda m: m.update(t1={"series": job["series"], "status": "error", "error": msg}))
+    if job["kind"] == "align":
+        # La alineación es un extra: si falla, el resultado sobre la BOLD sigue sirviendo.
+        def fn(meta):
+            s = find_series(meta, job["series"])
+            s["status"] = "lista"
+            if s.get("result"):
+                s["result"]["align_error"] = msg
+
+        studies.mutate(sid, fn)
+        studies.emit(sid, "series", id=job["series"], status="lista")
+        return
+    if job["series"]:
+        try:
+            set_series(sid, job["series"], status="error", error=msg)
+        except KeyError:
+            pass
 
 
 def start_worker() -> None:
-    studies.recover_after_restart()
+    for sid, series_id, kind in studies.recover_after_restart():
+        enqueue(sid, kind, series_id)
     threading.Thread(target=worker, daemon=True, name="motor-fmri").start()
 
 
-# ---------------------------------------------------------------- detección de series
+# ---------------------------------------------------------------- llegada de una serie
 
-def input_roots(meta: dict) -> list[Path]:
-    d = studies.study_dir(meta["id"])
-    return [d / "input"] + [Path(p) for p in meta.get("sources", [])]
+def series_arrived(sid: str, series_id: str) -> None:
+    """La serie terminó de copiarse a su carpeta (watch.py): se convierte y clasifica."""
+    set_series(sid, series_id, status="en_cola", error=None)
+    enqueue(sid, "convert", series_id)
 
 
-def do_scan(sid: str) -> None:
+def _series_dir(sid: str, s: dict) -> Path:
+    return studies.study_dir(sid) / s["folder"]
+
+
+def _pick_nifti(folder: Path) -> dict | None:
+    """De lo que generó dcm2niix para una serie, la imagen principal (la BOLD más larga o la T1)."""
+    items = []
+    for p in sorted(folder.glob("*")):
+        if p.is_file() and is_nifti(p):
+            try:
+                items.append(classify_nifti(p))
+            except (ValueError, OSError):
+                continue
+    if not items:
+        return None
+    rank = {"bold_preproc": 3, "bold": 3, "bold_preproc_otro": 1, "anat": 2, "otro": 0}
+    return max(items, key=lambda it: (rank.get(it["kind"], 0), it["nvols"], it["total_voxels"]))
+
+
+def do_convert(sid: str, series_id: str, _payload: dict) -> None:
     meta = studies.load(sid)
-    d = studies.study_dir(sid)
-    roots = input_roots(meta)
-    dicoms = [p for r in roots if r.exists() for p in find_dicoms(r)]
-    scan_roots = list(roots)
-    if dicoms:
-        out = d / "nifti"
-        out.mkdir(exist_ok=True)
-        with Stage(sid, "dcm2niix", f"DICOM → NIfTI (dcm2niix, {len(dicoms)} archivos)"):
-            for r in roots:
-                if not r.exists() or not any(True for _ in find_dicoms(r, limit=1)):
-                    continue
-                # Mismos parámetros que la guía de validación, paso 2.
-                rc = run_cmd(sid, "dcm2niix", bioimg(
-                    f"dcm2niix -f '%d_%t' -p n -z y -b y -ba y -o {shlex.quote(str(out))} {shlex.quote(str(r))}"))
-                if rc != 0:
-                    raise StageError(f"dcm2niix terminó con código {rc}")
-        scan_roots = [out] + [r for r in roots if r.exists()]
-    with Stage(sid, "deteccion", "Detección de series"):
-        items = scan_niftis(scan_roots)
-        # un NIfTI que esté en input/ y además en nifti/ no se repite: se prefiere el convertido
-    def put(meta):
-        meta["series"] = items
-        meta["has_dicom"] = bool(dicoms)
-
-    studies.mutate(sid, put)
-    studies.emit(sid, "series", count=len(items))
-
-
-# ---------------------------------------------------------------- ejecución
-
-def _series_by_id(meta: dict) -> dict[str, dict]:
-    return {s["id"]: s for s in meta.get("series", [])}
-
-
-def validate_run(meta: dict, payload: dict) -> list[dict]:
-    """Revisa la solicitud antes de encolarla. Devuelve la lista de tareas normalizada."""
-    mode = payload.get("mode")
-    if mode not in ("rapido", "completo"):
-        raise ValueError("Modo desconocido")
-    if mode == "completo" and payload.get("lesion"):
-        raise ValueError("Paciente con lesión: el modo completo automático no aplica. Haz la segmentación y el "
-                         "registro ANTs de la guía (pasos 5–7) y fMRIPrep 8B; luego usa el modo rápido.")
-    sel = _series_by_id(meta)
-    tasks = payload.get("tasks") or []
-    if not tasks:
-        raise ValueError("No hay tareas para procesar")
-    codes = set()
-    out = []
-    for t in tasks:
-        s = sel.get(t.get("series"))
-        if not s or not s["kind"].startswith("bold"):
-            raise ValueError("Cada tarea necesita una serie BOLD")
-        fsf_text = t.get("fsf") or ""
-        fsfmod.check_against_templates(fsf_text, settings.fsf_dir)
-        npts = int(fsfmod.get_field(fsf_text, "fmri(npts)") or 0)
-        if npts != s["nvols"]:
-            raise ValueError(f"{s['name']}: la serie tiene {s['nvols']} volúmenes y el diseño espera {npts}.")
-        tr = float(fsfmod.get_field(fsf_text, "fmri(tr)") or 0)
-        if s.get("tr") and abs(s["tr"] - tr) > 0.01:
-            raise ValueError(f"{s['name']}: TR de la serie {s['tr']} s y del diseño {tr} s no coinciden.")
-        code = str(t.get("code") or "").upper()
-        if not code or not code.replace("_", "").isalnum():
-            raise ValueError("Código de tarea inválido")
-        if code in codes:
-            raise ValueError(f"La tarea {code} está dos veces")
-        codes.add(code)
-        conf = t.get("confounds")
-        if conf and not any(c["path"] == conf for c in meta["series"]):
-            raise ValueError("Archivo de confounds desconocido")
-        if mode == "rapido" and s["kind"] == "bold_preproc_otro":
-            raise ValueError(f"{s['name']}: usa la BOLD en espacio MNI152NLin6Asym_res-2.")
-        if mode == "completo" and s["kind"] != "bold":
-            raise ValueError(f"{s['name']}: el modo completo necesita la BOLD sin preprocesar.")
-        if mode == "rapido" and s["kind"] == "bold_preproc" and not conf:
-            raise ValueError(f"{s['name']}: faltan los confounds de esta BOLD preprocesada.")
-        out.append({"series": s["id"], "code": code, "taskId": t.get("taskId"), "fsf": fsf_text, "confounds": conf})
-    if mode == "completo":
-        anat = payload.get("anat")
-        if not anat or sel.get(anat, {}).get("kind") != "anat":
-            raise ValueError("El modo completo necesita la anatómica T1")
-        if not settings.license_path.is_file():
-            raise ValueError(f"No está la licencia de FreeSurfer en {settings.license_path}")
-    return out
-
-
-def do_run(sid: str, payload: dict) -> None:
-    def start(meta):
-        meta["results"] = []
-        meta["run"] = {"mode": payload["mode"], "lesion": bool(payload.get("lesion")), "tasks": payload["tasks"],
-                       "started": studies.now_iso()}
-        meta["stages"] = [s for s in meta["stages"] if s["key"] in ("dcm2niix", "deteccion")]
-
-    meta = studies.mutate(sid, start)
+    s = find_series(meta, series_id)
+    folder = _series_dir(sid, s)
+    nifti = folder / "nifti"
     t0 = time.time()
-    if payload["mode"] == "completo":
-        prepared = run_full_preproc(sid, payload)
+    if s.get("source") == "dicom":
+        set_series(sid, series_id, status="convirtiendo")
+        if nifti.exists():
+            shutil.rmtree(nifti)
+        nifti.mkdir(parents=True)
+        # Mismos parámetros que la guía de validación, paso 2.
+        rc = run_cmd(sid, f"{series_id}:dcm2niix", bioimg(
+            f"dcm2niix -f '%d_%t' -p n -z y -b y -ba y -o {shlex.quote(str(nifti))} {shlex.quote(str(folder / 'dicom'))}"),
+            log_path=folder / "logs" / "dcm2niix.log")
+        if rc != 0:
+            raise StageError(f"dcm2niix terminó con código {rc}")
+        _time_step(sid, series_id, "dcm2niix", time.time() - t0)
+    item = _pick_nifti(nifti)
+    if item is None:
+        raise StageError("La serie no generó ninguna imagen NIfTI")
+    kind = item["kind"]
+    if kind == "bold_preproc_otro":
+        kind = "otro"  # fMRIPrep en otro espacio: se usa la de MNI152NLin6Asym_res-2
+    changes = {k: item[k] for k in ("path", "nvols", "tr", "shape", "voxel_mm")}
+    changes["kind"] = kind
+    changes["error"] = None
+    code = s.get("code_manual") or guess_code(f"{s.get('description', '')} {item['name']}")
+    changes["code"] = code if kind in BOLD_KINDS else None
+    design = fsfmod.design_for(item["nvols"], item["tr"]) if kind in BOLD_KINDS else None
+    changes["design"] = design
+    conf = None
+    if kind == "bold_preproc":
+        key = _bids_key(item["name"])
+        conf = next((c for c in meta.get("confounds_files", []) if key and key in Path(c).name), None)
+        changes["confounds"] = conf
+    note = None
+    if kind in BOLD_KINDS:
+        if not code:
+            note = "Elige la tarea"
+        elif design and design.get("error"):
+            note = design["error"]
+        elif kind == "bold_preproc" and not conf:
+            note = "Faltan los confounds de esta BOLD preprocesada"
+        status = "pendiente" if note else "en_cola"
+    elif kind == "anat":
+        status = "en_cola"
     else:
-        prepared = [(t, _series_by_id(meta)[t["series"]]["path"], t.get("confounds")) for t in payload["tasks"]]
-    for task, bold, conf in prepared:
-        run_task(sid, task, bold, conf)
-    def end(meta):
-        meta["run"]["seconds"] = round(time.time() - t0, 1)
-        meta["run"]["ended"] = studies.now_iso()
+        status = "omitida"
+    changes["status"] = status
+    changes["note"] = note
 
-    studies.mutate(sid, end)
+    after: dict = {}
+
+    def fn(meta):
+        ser = find_series(meta, series_id)
+        ser.update(changes)
+        key = "T1" if kind == "anat" else changes["code"]
+        choice = meta.setdefault("valid_choice", {})
+        # Una serie nueva de la misma tarea vuelve a la regla "vale la más reciente".
+        if key and key in choice:
+            try:
+                chosen = find_series(meta, choice[key])
+                if _sort_key(ser) > _sort_key(chosen):
+                    del choice[key]
+            except KeyError:
+                del choice[key]
+        recompute_validity(meta)
+        after["valid"] = ser.get("valid")
+
+    studies.mutate(sid, fn)
+    studies.emit(sid, "series", id=series_id, status=status)
+    if status == "en_cola":
+        if kind == "anat":
+            if after.get("valid"):
+                enqueue(sid, "t1", series_id)
+            else:
+                set_series(sid, series_id, status="lista")
+        else:
+            enqueue(sid, "feat", series_id)
 
 
-def prepare_confounds(sid: str, code: str, conf: str | None) -> str | None:
+# ---------------------------------------------------------------- FEAT
+
+def prepare_confounds(sid: str, code: str, conf: str | None, out: Path, log_path: Path) -> str | None:
     if not conf:
         return None
     if conf.endswith(".txt"):
         return conf
-    out = studies.study_dir(sid) / "confounds"
-    out.mkdir(exist_ok=True)
-    with Stage(sid, f"confounds:{code}", f"{code} · confounds (fmri-confounds-extract)"):
-        # Guía de procesamiento, paso 9.2. El entorno bioimg vive solo en este bash.
-        rc = run_cmd(sid, f"confounds:{code}", bioimg(
-            f"fmri-confounds-extract --inputfilepath {shlex.quote(conf)} --outputdir {shlex.quote(str(out))}"))
-        base = Path(conf).name.replace("_desc-confounds_timeseries.tsv", "")
-        result = out / f"confounds-{base}.txt"
-        if rc != 0 or not result.is_file():
-            raise StageError("fmri-confounds-extract no generó el archivo de confounds")
+    out.mkdir(parents=True, exist_ok=True)
+    # Guía de procesamiento, paso 9.2. El entorno bioimg vive solo en este bash.
+    rc = run_cmd(sid, f"confounds:{code}", bioimg(
+        f"fmri-confounds-extract --inputfilepath {shlex.quote(conf)} --outputdir {shlex.quote(str(out))}"),
+        log_path=log_path)
+    base = Path(conf).name.replace("_desc-confounds_timeseries.tsv", "")
+    result = out / f"confounds-{base}.txt"
+    if rc != 0 or not result.is_file():
+        raise StageError("fmri-confounds-extract no generó el archivo de confounds")
     return str(result)
 
 
-def run_task(sid: str, task: dict, bold: str, conf: str | None) -> None:
-    code = task["code"]
-    d = studies.study_dir(sid)
-    feat_root = d / "feat"
-    feat_root.mkdir(exist_ok=True)
-    conf_txt = prepare_confounds(sid, code, conf)
+def run_feat(sid: str, stage: str, code: str, design: dict, bold: str, conf_txt: str | None,
+             feat_root: Path, log_path: Path) -> Path:
+    """Escribe el .fsf final desde la plantilla y corre `feat`. Devuelve la carpeta .feat."""
     if conf_txt:
         n = sum(1 for line in open(conf_txt, encoding="utf-8") if line.strip())
-        npts = int(fsfmod.get_field(task["fsf"], "fmri(npts)") or 0)
-        if n != npts:
-            raise StageError(f"{code}: los confounds tienen {n} filas y el diseño {npts} volúmenes")
+        if n != design["npts"]:
+            raise StageError(f"{code}: los confounds tienen {n} filas y el diseño {design['npts']} volúmenes")
+    feat_root.mkdir(parents=True, exist_ok=True)
+    feat_dir = feat_root / f"{code}.feat"
+    if feat_dir.exists():
+        shutil.rmtree(feat_dir)
     hdr = read_header(bold)
-    name = code
-    i = 2
-    while (feat_root / f"{name}.feat").exists():
-        name = f"{code}_{i}"
-        i += 1
-    outputdir = feat_root / name
-    text = fsfmod.finalize(task["fsf"], bold_path=bold, outputdir=str(outputdir),
-                           total_voxels=hdr["total_voxels"], confounds_path=conf_txt)
-    fsf_path = feat_root / f"{name}.fsf"
+    text = fsfmod.finalize(fsfmod.fsf_for(settings.fsf_dir, design, code), bold_path=bold,
+                           outputdir=str(feat_root / code), total_voxels=hdr["total_voxels"],
+                           confounds_path=conf_txt)
+    fsf_path = feat_root / f"{code}.fsf"
     fsf_path.write_text(text, encoding="utf-8")
-    with Stage(sid, f"feat:{code}", f"{code} · FEAT"):
-        rc = run_cmd(sid, f"feat:{code}", f"feat {shlex.quote(str(fsf_path))}", login=True)
-        feat_dir = Path(str(outputdir) + ".feat")
-        if rc != 0 or not (feat_dir / "thresh_zstat1.nii.gz").is_file():
-            raise StageError(f"FEAT no terminó bien para {code} (revisa {feat_dir}/report_log.html)")
-    with Stage(sid, f"qc:{code}", f"{code} · control de calidad"):
-        result = build_result(sid, task, bold, conf, feat_dir)
-    studies.mutate(sid, lambda meta: meta["results"].append(result))
-    studies.emit(sid, "result", code=code)
+    rc = run_cmd(sid, stage, f"feat {shlex.quote(str(fsf_path))}", login=True, log_path=log_path)
+    if rc != 0 or not (feat_dir / "thresh_zstat1.nii.gz").is_file():
+        raise StageError(f"FEAT no terminó bien (revisa {feat_dir.name}/report_log.html)")
+    return feat_dir
 
 
-def _read_series(path: Path) -> list[float]:
-    if not path.is_file():
-        return []
-    out = []
-    for line in path.read_text().split():
-        try:
-            out.append(round(float(line), 4))
-        except ValueError:
-            pass
-    return out
+def zstat_stats(path: Path) -> dict:
+    try:
+        r = subprocess.run(["bash", "-lc", f"fslstats {shlex.quote(str(path))} -R -V"],
+                           capture_output=True, text=True, timeout=60)
+        vals = r.stdout.split()
+        return {"z_min": float(vals[0]), "z_max": float(vals[1]), "voxels": int(float(vals[2]))}
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return {}
 
 
 def fmriprep_motion(tsv: str | None) -> dict | None:
@@ -407,48 +516,195 @@ def fmriprep_motion(tsv: str | None) -> dict | None:
     return {"fd": fd, "fd_mean": round(sum(fd) / len(fd), 3) if fd else 0, "fd_max": max(fd) if fd else 0}
 
 
-def zstat_stats(path: Path) -> dict:
-    try:
-        r = subprocess.run(["bash", "-lc", f"fslstats {shlex.quote(str(path))} -R -V"],
-                           capture_output=True, text=True, timeout=60)
-        vals = r.stdout.split()
-        return {"z_min": float(vals[0]), "z_max": float(vals[1]), "voxels": int(float(vals[2]))}
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-        return {}
-
-
-def build_result(sid: str, task: dict, bold: str, conf: str | None, feat_dir: Path) -> dict:
-    mc = feat_dir / "mc"
-    abs_ = _read_series(mc / "prefiltered_func_data_mcf_abs.rms")
-    rel = _read_series(mc / "prefiltered_func_data_mcf_rel.rms")
-    max_abs = max(abs_) if abs_ else None
-    hdr = read_header(bold)
-    is_mni = hdr["shape"][:3] == [91, 109, 91]
+def build_result(sid: str, code: str, design: dict, feat_dir: Path, conf: str | None, in_mni: bool) -> dict:
     d = studies.study_dir(sid)
-    rel_feat = str(feat_dir.relative_to(d))
-    qc = {
-        "abs": abs_, "rel": rel,
-        "max_abs": max_abs, "mean_rel": round(sum(rel) / len(rel), 4) if rel else None,
-        "cutoff_mm": settings.motion_cutoff_mm,
-        "pass": (max_abs is not None and max_abs <= settings.motion_cutoff_mm),
-        "fmriprep": fmriprep_motion(conf),
-    }
+    rel = str(feat_dir.relative_to(d))
+    ev = qc.evaluate(feat_dir, settings.motion_cutoff_mm)
+    ev["motion"]["fmriprep"] = fmriprep_motion(conf)
+    views = {"bold": {"bg": f"{rel}/example_func.nii.gz", "map": f"{rel}/thresh_zstat1.nii.gz"}}
+    if in_mni:
+        views = {"mni": {"bg": "mni", "map": f"{rel}/thresh_zstat1.nii.gz"}, **views}
     return {
-        "code": task["code"],
-        "taskId": task.get("taskId"),
-        "series": Path(bold).name,
-        "feat_dir": rel_feat,
-        "report": f"{rel_feat}/report.html",
-        "thresh_zstat": f"{rel_feat}/thresh_zstat1.nii.gz",
-        "background": "mni" if is_mni else f"{rel_feat}/example_func.nii.gz",
-        "space": "MNI152NLin6Asym 2 mm" if is_mni else "nativo (BOLD)",
-        "confounds": bool(conf),
+        "code": code,
+        "design": {k: design[k] for k in ("numBlocks", "blockSeconds", "tr", "npts", "template")},
+        "feat_dir": rel,
+        "report": f"{rel}/report.html",
         "zstat": zstat_stats(feat_dir / "thresh_zstat1.nii.gz"),
-        "qc": qc,
+        "confounds": bool(conf),
+        "views": views,
+        "peaks": [],
+        **ev,
     }
+
+
+def do_feat(sid: str, series_id: str, _payload: dict) -> None:
+    meta = studies.load(sid)
+    s = find_series(meta, series_id)
+    design, code = s.get("design") or {}, s.get("code")
+    if not code or not design or design.get("error"):
+        raise StageError(s.get("note") or "La serie no tiene tarea o diseño")
+    folder = _series_dir(sid, s)
+    in_mni = s["kind"] == "bold_preproc"
+    set_series(sid, series_id, status="feat", error=None, result=None)
+    t0 = time.time()
+    conf_txt = prepare_confounds(sid, code, s.get("confounds"), folder / "confounds",
+                                 folder / "logs" / "confounds.log") if in_mni else None
+    feat_dir = run_feat(sid, f"{series_id}:feat", code, design, s["path"], conf_txt, folder / "feat",
+                        folder / "logs" / "feat.log")
+    _time_step(sid, series_id, "feat", time.time() - t0)
+    result = build_result(sid, code, design, feat_dir, s.get("confounds"), in_mni)
+    if in_mni:
+        try:
+            result["peaks"] = registro.peaks(result["clusters"], feat_dir / "thresh_zstat1.nii.gz", None)
+        except (OSError, subprocess.SubprocessError):
+            result["peaks"] = []
+    meta = studies.load(sid)
+    t1 = meta.get("t1") or {}
+    t1_ready = t1.get("status") == "lista" and valid_t1(meta) and valid_t1(meta)["id"] == t1.get("series")
+    status = "alineando" if (not in_mni and t1_ready) else "lista"
+    set_series(sid, series_id, status=status, result=result)
+    if status == "alineando":
+        enqueue(sid, "align", series_id)
+
+
+# ---------------------------------------------------------------- alineación
+
+def do_t1(sid: str, series_id: str, _payload: dict) -> None:
+    meta = studies.load(sid)
+    s = find_series(meta, series_id)
+    if not s.get("valid"):
+        set_series(sid, series_id, status="lista")  # solo se prepara la T1 válida
+        return
+    if not registro.mni_path().is_file():
+        raise StageError("No encuentro MNI152_T1_2mm_brain en $FSLDIR/data/standard")
+    out = studies.study_dir(sid) / "reg" / series_id
+    out.mkdir(parents=True, exist_ok=True)
+    studies.mutate(sid, lambda m: m.update(t1={"series": series_id, "status": "preparando"}))
+    set_series(sid, series_id, status="preparando")
+    t0 = time.time()
+    rc = run_cmd(sid, f"{series_id}:t1", registro.t1_script(s["path"], out), login=True,
+                 log_path=_series_dir(sid, s) / "logs" / "t1.log")
+    if rc != 0 or not (out / "T1_to_MNI.mat").is_file():
+        raise StageError("No se pudo preparar la T1 (bet / flirt)")
+    _time_step(sid, series_id, "t1", time.time() - t0)
+    rel = str(out.relative_to(studies.study_dir(sid)))
+    studies.mutate(sid, lambda m: m.update(t1={"series": series_id, "status": "lista", "dir": rel}))
+    set_series(sid, series_id, status="lista")
+    # Todo lo que ya pasó por FEAT se alinea con esta T1.
+    meta = studies.load(sid)
+    for b in meta.get("series", []):
+        if b.get("kind") == "bold" and b.get("result") and b.get("status") in ("lista", "alineando"):
+            if b["result"].get("t1_series") != series_id:
+                set_series(sid, b["id"], status="alineando")
+                enqueue(sid, "align", b["id"])
+
+
+def do_align(sid: str, series_id: str, _payload: dict) -> None:
+    meta = studies.load(sid)
+    s = find_series(meta, series_id)
+    t1 = meta.get("t1") or {}
+    if t1.get("status") != "lista":
+        set_series(sid, series_id, status="lista")
+        return
+    d = studies.study_dir(sid)
+    t1_dir = d / t1["dir"]
+    feat_dir = d / s["result"]["feat_dir"]
+    out = _series_dir(sid, s) / "reg"
+    out.mkdir(parents=True, exist_ok=True)
+    set_series(sid, series_id, status="alineando")
+    t0 = time.time()
+    rc = run_cmd(sid, f"{series_id}:align", registro.align_script(feat_dir, t1_dir, out), login=True,
+                 log_path=_series_dir(sid, s) / "logs" / "alineacion.log")
+    if rc != 0 or not (out / "thresh_MNI.nii.gz").is_file():
+        raise StageError("La alineación a la T1 y al MNI152 no terminó (el resultado sobre la BOLD sigue sirviendo)")
+    try:
+        peaks = registro.peaks(s["result"].get("clusters", []), feat_dir / "example_func.nii.gz",
+                               out / "func2MNI.mat")
+    except (OSError, subprocess.SubprocessError):
+        peaks = []
+    _time_step(sid, series_id, "alineacion", time.time() - t0)
+    rel = str(out.relative_to(d))
+
+    def fn(meta):
+        ser = find_series(meta, series_id)
+        res = ser["result"]
+        res["views"] = {
+            "mni": {"bg": "mni", "map": f"{rel}/thresh_MNI.nii.gz"},
+            "t1": {"bg": f"{t1['dir']}/T1.nii.gz", "map": f"{rel}/thresh_T1.nii.gz"},
+            "bold": res["views"]["bold"],
+        }
+        res["peaks"] = peaks
+        res["t1_series"] = t1["series"]
+        res.pop("align_error", None)
+        ser["status"] = "lista"
+
+    studies.mutate(sid, fn)
+    studies.emit(sid, "series", id=series_id, status="lista")
 
 
 # ---------------------------------------------------------------- modo completo
+
+def validate_full(meta: dict, body: dict) -> dict:
+    """Arma el trabajo del modo completo con las series válidas. Lanza ValueError si falta algo."""
+    if body.get("lesion"):
+        raise ValueError("Paciente con lesión: el modo completo automático no aplica. Haz la segmentación y el "
+                         "registro ANTs de la guía (pasos 5–7) y fMRIPrep 8B; luego carga esa salida.")
+    anat = valid_t1(meta)
+    if not anat:
+        raise ValueError("El modo completo necesita la anatómica T1")
+    tasks = []
+    for s in sorted(meta.get("series", []), key=_sort_key):
+        if s.get("kind") == "bold" and s.get("valid") and s.get("code") and s.get("design") \
+                and not s["design"].get("error"):
+            tasks.append({"series": s["id"], "code": s["code"], "design": s["design"]})
+    if not tasks:
+        raise ValueError("No hay tareas válidas sin preprocesar")
+    if not settings.license_path.is_file():
+        raise ValueError(f"No está la licencia de FreeSurfer en {settings.license_path}")
+    return {"anat": anat["id"], "tasks": tasks}
+
+
+def do_full(sid: str, _series: str | None, payload: dict) -> None:
+    def start(meta):
+        meta["results"] = []
+        meta["run"] = {"mode": "completo", "tasks": [t["code"] for t in payload["tasks"]], "started": studies.now_iso()}
+        meta["stages"] = []
+        meta["status"] = "procesando"
+        meta["error"] = None
+
+    studies.mutate(sid, start)
+    studies.emit(sid, "status", status="procesando")
+    t0 = time.time()
+    prepared = run_full_preproc(sid, payload)
+    d = studies.study_dir(sid)
+    anat_mni = d / "fmriprep_output" / "sub-01" / "anat" / "sub-01_space-MNI152NLin6Asym_res-2_desc-preproc_T1w.nii.gz"
+    for task, bold, conf in prepared:
+        code = task["code"]
+        with Stage(sid, f"confounds:{code}", f"{code} · confounds (fmri-confounds-extract)"):
+            conf_txt = prepare_confounds(sid, code, conf, d / "confounds", d / "logs" / f"confounds_{code}.log")
+        with Stage(sid, f"feat:{code}", f"{code} · FEAT"):
+            feat_dir = run_feat(sid, f"feat:{code}", code, task["design"], bold, conf_txt, d / "feat",
+                                d / "logs" / f"feat_{code}.log")
+        with Stage(sid, f"qc:{code}", f"{code} · control de calidad"):
+            result = build_result(sid, code, task["design"], feat_dir, conf, in_mni=True)
+            result["series"] = task["series"]
+            if anat_mni.is_file():
+                result["views"]["t1"] = {"bg": str(anat_mni.relative_to(d)), "map": result["views"]["mni"]["map"]}
+            try:
+                result["peaks"] = registro.peaks(result["clusters"], feat_dir / "thresh_zstat1.nii.gz", None)
+            except (OSError, subprocess.SubprocessError):
+                result["peaks"] = []
+        studies.mutate(sid, lambda meta: meta["results"].append(result))
+        studies.emit(sid, "result", code=code)
+
+    def end(meta):
+        meta["run"]["seconds"] = round(time.time() - t0, 1)
+        meta["run"]["ended"] = studies.now_iso()
+        meta["status"] = "terminado"
+
+    studies.mutate(sid, end)
+    studies.emit(sid, "status", status="terminado")
+
 
 def _bids_label(code: str) -> str:
     return code.replace("_", "").lower()
@@ -484,7 +740,7 @@ def _chown_back(folder: Path, log_path: Path) -> None:
 
 def run_full_preproc(sid: str, payload: dict) -> list[tuple[dict, str, str]]:
     meta = studies.load(sid)
-    sel = _series_by_id(meta)
+    sel = {s["id"]: s for s in meta.get("series", [])}
     d = studies.study_dir(sid)
     bids = d / "bids_output"
     subj = "01"
@@ -502,9 +758,8 @@ def run_full_preproc(sid: str, payload: dict) -> list[tuple[dict, str, str]]:
         for t in payload["tasks"]:
             s = sel[t["series"]]
             label = _bids_label(t["code"])
-            tr = float(fsfmod.get_field(t["fsf"], "fmri(tr)") or s.get("tr") or 2.0)
             _copy_with_sidecar(s["path"], bids / f"sub-{subj}" / "func" / f"sub-{subj}_task-{label}_bold",
-                               {"TaskName": label, "RepetitionTime": tr})
+                               {"TaskName": label, "RepetitionTime": t["design"]["tr"]})
     with Stage(sid, "bids-validator", "Validación BIDS"):
         # Guía, paso 4: los warnings no detienen; los errores sí.
         name = f"fmricopilot-{sid}-validator"
@@ -555,3 +810,6 @@ def run_full_preproc(sid: str, payload: dict) -> list[tuple[dict, str, str]]:
             raise StageError(f"fMRIPrep no generó la BOLD MNI o los confounds de {t['code']}")
         prepared.append((t, str(bold), str(conf)))
     return prepared
+
+
+HANDLERS = {"convert": do_convert, "feat": do_feat, "t1": do_t1, "align": do_align, "full": do_full}

@@ -1,5 +1,8 @@
 // procesamiento.js — Página Procesamiento: habla con el motor local (engine/, FastAPI en WSL).
-// El motor escucha solo en 127.0.0.1; los datos se suben a este mismo equipo y no salen de él.
+// El motor escucha solo en 127.0.0.1; los datos se quedan en este equipo.
+//
+// Recorrido: 1 Estudio (carpeta vigilada o arrastrar) → 2 Series (cada una se procesa sola al llegar)
+// → 3 Resultados (visor, movimiento, seguimiento de la tarea, indicadores) → 4 Procesamiento completo.
 (function () {
   "use strict";
 
@@ -11,46 +14,52 @@
     }
   })();
 
-  // Código de FEAT (guía de procesamiento, 10.1) → tarea de investigacion-tasks.json.
-  const TAREAS = [
-    { value: "muni:der", taskId: "muni", hand: "der", label: "Motor mano derecha (MOTOR_DER)" },
-    { value: "muni:izq", taskId: "muni", hand: "izq", label: "Motor mano izquierda (MOTOR_IZQ)" },
-    { value: "menv", taskId: "menv", label: "Memoria episódica no verbal (MENV)" },
-    { value: "mev", taskId: "mev", label: "Memoria episódica verbal (MEV)" },
-    { value: "lh", taskId: "lh", label: "Lenguaje historia (LH)" },
-    { value: "lvv", taskId: "lvv", label: "Lenguaje visoverbal (LVV)" },
+  // Códigos de FEAT (guía de procesamiento, paso 10.1).
+  const CODES = [
+    ["MOTOR_DER", "Motor mano derecha"],
+    ["MOTOR_IZQ", "Motor mano izquierda"],
+    ["MENV", "Memoria episódica no verbal"],
+    ["MEV", "Memoria episódica verbal"],
+    ["LH", "Lenguaje historia"],
+    ["LVV", "Lenguaje visoverbal"],
   ];
-  const KIND_LABEL = {
-    bold: "BOLD sin preprocesar",
-    bold_preproc: "BOLD MNI preprocesada",
-    bold_preproc_otro: "BOLD preprocesada (otro espacio)",
-    anat: "Anatómica",
-    confounds_tsv: "Confounds fMRIPrep",
-    confounds_txt: "Confounds extraídos",
-    otro: "Otra",
-    error: "No se pudo leer",
+  const KIND = { bold: "BOLD", bold_preproc: "BOLD fMRIPrep", anat: "T1", otro: "otra" };
+  // Estado de la serie → [sello, texto]
+  const ESTADO = {
+    llegando: ["espera", "Llegando"],
+    en_cola: ["espera", "En cola"],
+    convirtiendo: ["curso", "Convirtiendo"],
+    feat: ["curso", "FEAT"],
+    alineando: ["curso", "Alineando"],
+    preparando: ["curso", "Preparando T1"],
+    lista: ["ok", "Lista"],
+    pendiente: ["espera", "Falta un dato"],
+    error: ["error", "Error"],
+    cancelada: ["pausa", "Detenida"],
+    omitida: ["apagado", "No se usa"],
   };
-  const STATUS_SELLO = {
-    nuevo: ["apagado", "Sin datos"],
-    listo: ["info", "Listo"],
+  const VEREDICTO = { sirve: ["ok", "Sirve"], revisar: ["espera", "Revisar"], repetir: ["error", "Repetir"] };
+  const ESPACIOS = [["mni", "Atlas MNI"], ["t1", "Anatómica"], ["bold", "BOLD"]];
+  const STUDY_SELLO = {
+    nuevo: ["apagado", "Sin procesar"],
     en_cola: ["espera", "En cola"],
     procesando: ["curso", "Procesando"],
     terminado: ["ok", "Terminado"],
     error: ["error", "Error"],
-    cancelado: ["pausa", "Cancelado"],
+    cancelado: ["pausa", "Detenido"],
   };
+  const RUNNING = ["llegando", "en_cola", "convirtiendo", "feat", "alineando", "preparando"];
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  // Coma decimal fija: toLocaleString depende de los datos de idioma del navegador.
+  const num = (v, d = 2) => (v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(d).replace("-", "−").replace(".", ","));
 
   let motorOk = false;
-  let study = null; // meta del estudio abierto
-  let events = null; // EventSource
+  let study = null;
+  let events = null;
   let lesion = false;
-  let standards = {}; // taskId → { numBlocks, blockSeconds } desde investigacion-tasks.json
-  const templates = {};
-  const viewers = [];
-  let runTimer = null;
+  let clockSkew = 0; // segundos: reloj del motor − reloj del navegador
 
   // ------------------------------------------------------------------ API
   async function api(path, opt = {}) {
@@ -88,6 +97,7 @@
       const t = setTimeout(() => ctrl.abort(), 3000);
       const h = await fetch(MOTOR + "/health", { signal: ctrl.signal }).then((r) => r.json());
       clearTimeout(t);
+      const was = motorOk;
       motorOk = true;
       UI.setSello($("motor-sello"), "ok", `Conectado · v${h.version}`);
       $("motor-ok").hidden = false;
@@ -96,7 +106,10 @@
       $("motor-tools").innerHTML = Object.keys(TOOL_LABEL)
         .map((k) => `<li><span class="sello" data-estado="${tools[k] ? "ok" : "error"}">${tools[k] ? "listo" : "falta"}</span> ${TOOL_LABEL[k]}</li>`)
         .join("") + `<li><span class="sello" data-estado="${(tools.templates || []).length ? "ok" : "error"}">${(tools.templates || []).length}</span> Plantillas .fsf</li>`;
-      loadStudies();
+      if (!was) {
+        loadStudies();
+        if (study) refresh().catch(() => {});
+      }
     } catch (e) {
       motorOk = false;
       UI.setSello($("motor-sello"), "error", "No responde", true);
@@ -107,10 +120,9 @@
   }
 
   function setEnabled() {
-    const busy = study && ["procesando", "en_cola"].includes(study.status);
-    $("dropzone").setAttribute("aria-disabled", String(!motorOk || busy));
-    ["btn-carpeta", "btn-archivos", "btn-ruta"].forEach((id) => ($(id).disabled = !motorOk || busy));
-    validateRun();
+    $("dropzone").setAttribute("aria-disabled", String(!motorOk));
+    ["btn-carpeta", "btn-archivos", "btn-ruta"].forEach((id) => ($(id).disabled = !motorOk));
+    renderFullControls();
   }
 
   // ------------------------------------------------------------------ lista de estudios
@@ -125,12 +137,11 @@
       }
       ul.innerHTML = studies
         .map((s) => {
-          const [estado, texto] = STATUS_SELLO[s.status] || ["apagado", s.status];
           const current = study && study.id === s.id;
           return `<li class="${current ? "actual" : ""}">
             <button type="button" class="estudio-btn" data-id="${esc(s.id)}" ${current ? 'aria-current="true"' : ""}>
               <span class="estudio-nombre">${esc(s.label)}</span>
-              <span class="estudio-meta"><span class="sello" data-estado="${estado}">${texto}</span> ${esc(s.created.replace("T", " ").slice(0, 16))}</span>
+              <span class="estudio-meta">${esc(s.created.replace("T", " ").slice(0, 16))}</span>
             </button>
             <button type="button" class="btn-mini danger" data-borrar="${esc(s.id)}" data-label="${esc(s.label)}" aria-label="Borrar ${esc(s.label)}">
               ${UI.icon("trash")}</button>
@@ -155,7 +166,7 @@
   let pendingDelete = null;
   function askDelete(id, label) {
     pendingDelete = id;
-    $("dlg-borrar-texto").textContent = `Se borra «${label}» con todo lo que el motor guardó: datos subidos, conversiones, fMRIPrep, FEAT y registros.`;
+    $("dlg-borrar-texto").textContent = `Se borra «${label}» con todo lo que el motor guardó: series copiadas, FEAT, alineaciones, fMRIPrep y registros.`;
     $("dlg-borrar").showModal();
   }
   $("dlg-borrar-no").addEventListener("click", () => $("dlg-borrar").close());
@@ -163,6 +174,7 @@
     const id = pendingDelete;
     $("dlg-borrar").close();
     try {
+      if (study && study.id === id) await api(`/studies/${id}/cancel`, { method: "POST" }).catch(() => {});
       await api(`/studies/${id}`, { method: "DELETE" });
       UI.toast("Estudio borrado.");
       if (study && study.id === id) resetStudy();
@@ -177,18 +189,16 @@
     if (events) events.close();
     events = null;
     study = null;
-    clearInterval(runTimer);
-    viewers.splice(0).forEach((v) => {
-      try {
-        v.gl && v.gl.getExtension("WEBGL_lose_context") && v.gl.getExtension("WEBGL_lose_context").loseContext();
-      } catch (e) { /* nada */ }
-    });
+    hot.reset();
+    full.reset();
     $("estudio-id").textContent = "";
     $("estudio-etiqueta").value = "";
-    $("fuentes").innerHTML = "";
+    $("estudio-etiqueta").disabled = false;
+    $("ruta-local").value = "";
     $("registro").textContent = "";
-    ["sec-series", "sec-procesar", "sec-progreso", "sec-resultados"].forEach((id) => ($(id).hidden = true));
-    $("resultados").innerHTML = "";
+    $("subida").hidden = true;
+    ["sec-series", "sec-resultados", "sec-completo"].forEach((id) => ($(id).hidden = true));
+    renderWatch();
     setEnabled();
     loadStudies();
   }
@@ -197,7 +207,9 @@
     if (study) return study;
     study = await api("/studies", { method: "POST", body: JSON.stringify({ label: $("estudio-etiqueta").value }) });
     $("estudio-id").textContent = study.id;
+    $("estudio-etiqueta").disabled = true;
     listen();
+    loadStudies();
     return study;
   }
 
@@ -205,29 +217,35 @@
     resetStudy();
     study = await api(`/studies/${id}`);
     $("estudio-etiqueta").value = study.label === study.id ? "" : study.label;
+    $("estudio-etiqueta").disabled = true;
     $("estudio-id").textContent = study.id;
     listen();
     renderAll();
   }
 
+  let refreshing = null;
   async function refresh() {
     if (!study) return;
-    study = await api(`/studies/${study.id}`);
-    renderAll();
+    if (refreshing) return refreshing;
+    const id = study.id;
+    refreshing = api(`/studies/${id}`)
+      .then((s) => {
+        if (study && study.id === id) {
+          study = s;
+          renderAll();
+        }
+      })
+      .finally(() => (refreshing = null));
+    return refreshing;
   }
 
   function renderAll() {
-    renderSources();
+    if (study.live) clockSkew = study.live.now - Date.now() / 1000;
+    renderWatch();
     renderSeries();
-    renderProgress();
     renderResults();
+    renderFull();
     setEnabled();
-    loadStudies();
-  }
-
-  function renderSources() {
-    const src = (study.sources || []).map((s) => `<li>${UI.icon("folder")}<code>${esc(s)}</code> <span class="hint">(se lee en su lugar)</span></li>`);
-    $("fuentes").innerHTML = src.join("");
   }
 
   // ------------------------------------------------------------------ eventos en vivo (SSE)
@@ -237,7 +255,7 @@
     let pending = null;
     const soon = () => {
       clearTimeout(pending);
-      pending = setTimeout(() => refresh().catch(() => {}), 250);
+      pending = setTimeout(() => refresh().catch(() => {}), 300);
     };
     events.onmessage = (m) => {
       const ev = JSON.parse(m.data);
@@ -256,7 +274,60 @@
     if (atEnd) pre.scrollTop = pre.scrollHeight;
   }
 
-  // ------------------------------------------------------------------ subir datos
+  // ------------------------------------------------------------------ 1 · carpeta vigilada
+  function renderWatch() {
+    const w = study && study.watch;
+    const live = study && study.live && study.live.watch;
+    const active = !!(w && w.active);
+    $("vigilancia").hidden = !active;
+    $("ruta-local").closest(".field").hidden = active;
+    if (!active) return;
+    $("vigila-ruta").textContent = w.path;
+    if (live && live.error) {
+      UI.setSello($("vigila-sello"), "error", "Sin acceso");
+      $("vigila-hint").textContent = live.error;
+    } else {
+      UI.setSello($("vigila-sello"), "curso", "Vigilando");
+      updateWatchHint();
+    }
+  }
+
+  function updateWatchHint() {
+    const live = study && study.live && study.live.watch;
+    if (!live || live.error || $("vigilancia").hidden) return;
+    const ago = live.last_poll ? Math.max(0, Math.round(Date.now() / 1000 + clockSkew - live.last_poll)) : null;
+    const arriving = live.arriving ? ` · ${live.arriving} llegando` : "";
+    $("vigila-hint").textContent = ago == null ? "" : `revisada hace ${ago} s${arriving}`;
+  }
+
+  $("btn-ruta").addEventListener("click", async () => {
+    const path = $("ruta-local").value.trim();
+    if (!path) {
+      $("ruta-local").focus();
+      return;
+    }
+    try {
+      await ensureStudy();
+      await api(`/studies/${study.id}/watch`, { method: "POST", body: JSON.stringify({ path }) });
+      await refresh();
+    } catch (err) {
+      UI.toast(err.message);
+    }
+  });
+  $("ruta-local").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") $("btn-ruta").click();
+  });
+  $("btn-dejar").addEventListener("click", async () => {
+    try {
+      await api(`/studies/${study.id}/watch`, { method: "DELETE" });
+      $("ruta-local").value = study.watch ? study.watch.path : "";
+      await refresh();
+    } catch (err) {
+      UI.toast(err.message);
+    }
+  });
+
+  // ------------------------------------------------------------------ 1 · arrastrar
   async function filesFromDrop(dt) {
     const out = [];
     const items = [...(dt.items || [])].map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null)).filter(Boolean);
@@ -293,14 +364,15 @@
     entries = entries.filter((e) => !/(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(e.path));
     if (!entries.length) return;
     await ensureStudy();
+    // Cada subida va a su propia carpeta: dos series con el mismo nombre de archivo no se pisan.
+    const prefix = `subida-${Date.now()}/`;
     const total = entries.reduce((s, e) => s + e.file.size, 0);
     let sent = 0;
     $("subida").hidden = false;
     const show = (extra) => {
-      $("subida-barra").style.width = `${total ? Math.round((sent + extra) / total * 100) : 100}%`;
-      $("subida-texto").textContent = `Copiando al motor: ${mb(sent + extra)} de ${mb(total)} · ${entries.length} archivos`;
+      $("subida-barra").style.width = `${total ? Math.round(((sent + extra) / total) * 100) : 100}%`;
+      $("subida-texto").textContent = `Copiando al motor: ${mb(sent + extra)} de ${mb(total)}`;
     };
-    // Lotes de hasta 200 archivos o 256 MB
     let batch = [];
     let size = 0;
     const flush = async () => {
@@ -308,7 +380,7 @@
       const fd = new FormData();
       batch.forEach((e) => {
         fd.append("files", e.file, e.file.name);
-        fd.append("paths", e.path);
+        fd.append("paths", prefix + e.path);
       });
       await xhrUpload(fd, show);
       sent += size;
@@ -323,8 +395,11 @@
         if (batch.length >= 200 || size >= 256 * 1024 * 1024) await flush();
       }
       await flush();
-      $("subida-texto").textContent = `Copiados ${entries.length} archivos (${mb(total)}). Detectando series…`;
-      await scan();
+      $("subida-texto").textContent = "Separando series…";
+      const r = await api(`/studies/${study.id}/scan`, { method: "POST" });
+      $("subida-texto").textContent = r.series ? `${r.series} serie${r.series === 1 ? "" : "s"} nueva${r.series === 1 ? "" : "s"}.` : "No llegó ninguna serie nueva.";
+      setTimeout(() => ($("subida").hidden = true), 4000);
+      refresh();
     } catch (err) {
       $("subida-texto").textContent = `No se pudo copiar: ${err.message}`;
     }
@@ -332,12 +407,6 @@
 
   function mb(bytes) {
     return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1e6).toFixed(1)} MB`;
-  }
-
-  async function scan() {
-    await api(`/studies/${study.id}/scan`, { method: "POST" });
-    $("sec-progreso").hidden = false;
-    refresh();
   }
 
   const dz = $("dropzone");
@@ -368,209 +437,560 @@
       upload(files);
     })
   );
-  $("btn-ruta").addEventListener("click", async () => {
-    const path = $("ruta-local").value.trim();
-    if (!path) return;
-    try {
-      await ensureStudy();
-      await api(`/studies/${study.id}/sources`, { method: "POST", body: JSON.stringify({ path }) });
-      $("ruta-local").value = "";
-      await scan();
-    } catch (err) {
-      UI.toast(err.message);
-    }
-  });
 
-  // ------------------------------------------------------------------ series
-  function defaultDesign(s, taskId) {
-    if (s.design) return s.design;
-    return standards[taskId] || { numBlocks: 10, blockSeconds: 20 };
+  // ------------------------------------------------------------------ 2 · series
+  const byNumber = (a, b) => (a.number || 0) - (b.number || 0) || String(a.time).localeCompare(String(b.time)) || a.id.localeCompare(b.id);
+
+  function seriesState(s) {
+    const r = s.result;
+    if (s.status === "lista" && r && r.verdict) {
+      const [estado, texto] = VEREDICTO[r.verdict];
+      return `<span class="sello" data-estado="${estado}">${texto}</span>`;
+    }
+    const [estado, texto] = ESTADO[s.status] || ["apagado", s.status];
+    const extra = s.status === "llegando" && s.nfiles ? ` · ${s.nfiles}` : "";
+    const msg = s.error || (s.status === "pendiente" ? s.note : "");
+    const retry = ["error", "cancelada"].includes(s.status)
+      ? `<button type="button" class="btn-mini" data-reintentar="${esc(s.id)}" aria-label="Reintentar ${esc(s.id)}" title="Reintentar">${UI.icon("refresh")}</button>`
+      : "";
+    return `<span class="sello" data-estado="${estado}">${texto}${extra}</span>${retry}${msg ? `<span class="fila-msg">${esc(msg)}</span>` : ""}`;
   }
 
   function renderSeries() {
-    const series = study.series || [];
-    if (!series.length) {
-      $("sec-series").hidden = true;
-      $("sec-procesar").hidden = true;
-      return;
-    }
-    $("sec-series").hidden = false;
-    $("sec-procesar").hidden = false;
-    const bolds = series.filter((s) => s.kind && s.kind.startsWith("bold"));
-    const anats = series.filter((s) => s.kind === "anat");
-    const others = series.length - bolds.length - anats.length;
-    $("series-resumen").textContent = `${bolds.length} BOLD · ${anats.length} anatómica(s)`;
-    $("series-otras").textContent = others ? `${others} archivo(s) más (confounds, series cortas u otras) no se muestran como tareas.` : "";
-    const tbody = $("series-body");
-    const prev = readRows();
-    tbody.innerHTML = bolds
+    const series = [...(study.series || [])].sort(byNumber);
+    $("sec-series").hidden = !series.length;
+    const busy = !!(study.live && (study.live.current || study.live.queue.length));
+    $("btn-cancelar").hidden = !busy;
+    if (!series.length) return;
+    const bolds = series.filter((s) => s.kind === "bold" || s.kind === "bold_preproc");
+    const done = bolds.filter((s) => s.status === "lista").length;
+    $("series-resumen").textContent = `${bolds.length} BOLD · ${done} lista${done === 1 ? "" : "s"}`;
+    const focused = document.activeElement && document.activeElement.closest("#series-body") ? document.activeElement.dataset.key : null;
+    $("series-body").innerHTML = series
       .map((s) => {
-        const p = prev[s.id];
-        const guess = s.task ? (s.task === "muni" ? `muni:${s.hand || "der"}` : s.task) : "";
-        const tval = p ? p.tarea : guess;
-        const t = TAREAS.find((x) => x.value === tval);
-        const d = p ? p : defaultDesign(s, t ? t.taskId : null);
-        const include = p ? p.include : s.kind !== "bold_preproc_otro" && !!t;
-        const conf = s.confounds ? s.confounds.split("/").pop() : null;
-        return `<tr data-id="${s.id}">
-          <td><input type="checkbox" class="inc" aria-label="Procesar ${esc(s.name)}" ${include ? "checked" : ""}></td>
-          <td class="serie-nombre" title="${esc(s.path)}">${esc(s.description || s.name)}<small>${esc(s.name)}</small></td>
-          <td>${KIND_LABEL[s.kind] || s.kind}</td>
-          <td class="num">${s.nvols}</td>
-          <td class="num">${s.tr ? s.tr + " s" : "—"}</td>
-          <td><select class="tarea" aria-label="Tarea de ${esc(s.name)}">
-            <option value="">Elegir…</option>
-            ${TAREAS.map((x) => `<option value="${x.value}" ${x.value === tval ? "selected" : ""}>${x.label}</option>`).join("")}
-          </select></td>
-          <td class="diseno"><input type="number" class="nb" min="2" step="2" value="${d.numBlocks}" aria-label="Bloques"> ×
-            <input type="number" class="bs" min="1" step="0.5" value="${d.blockSeconds}" aria-label="Segundos por bloque"> s
-            <span class="fila-msg"></span></td>
-          <td>${conf ? `<span title="${esc(s.confounds)}">${esc(conf)}</span>` : s.kind === "bold" ? '<span class="hint">no aplica</span>' : '<span class="field-error">falta</span>'}</td>
+        const isBold = s.kind === "bold" || s.kind === "bold_preproc";
+        const running = ["convirtiendo", "feat", "alineando", "llegando"].includes(s.status);
+        const tarea = isBold
+          ? `<select class="tarea" data-serie="${esc(s.id)}" data-key="t-${esc(s.id)}" aria-label="Tarea de ${esc(s.id)}" ${running ? "disabled" : ""}>
+              <option value="">Elegir…</option>
+              ${CODES.map(([c, l]) => `<option value="${c}" title="${l}" ${c === s.code ? "selected" : ""}>${c} — ${l}</option>`).join("")}
+            </select>`
+          : `<span class="hint">${s.kind === "anat" ? "Anatómica" : "—"}</span>`;
+        const d = s.design;
+        const plantilla = d && d.template ? `<span class="chip">${esc(d.template.replace(".fsf", ""))}</span>` : `<span class="hint">—</span>`;
+        let valida = "";
+        if (s.valid === true) valida = `<span class="valida">${UI.icon("check")} Válida</span>`;
+        else if (s.valid === false) valida = `<button type="button" class="btn-ghost btn-sm" data-valida="${esc(s.id)}" data-key="v-${esc(s.id)}">Usar esta</button>`;
+        const vols = s.status === "llegando" ? `<span class="hint">${s.nfiles || 0} arch.</span>` : s.nvols != null ? s.nvols : "—";
+        const cls = [s.valid === false ? "descartada" : "", s.status === "omitida" ? "omitida" : ""].join(" ");
+        return `<tr data-id="${esc(s.id)}" class="${cls}">
+          <td class="serie-nombre"><strong>${esc(s.id)}</strong> ${esc(s.description || "")}<small>${KIND[s.kind] || ""}${s.time ? ` · ${esc(fmtTime(s.time))}` : ""}</small></td>
+          <td class="num">${vols}</td>
+          <td>${tarea}</td>
+          <td>${plantilla}</td>
+          <td class="estado">${seriesState(s)}</td>
+          <td>${valida}</td>
         </tr>`;
       })
-      .join("") || `<tr><td colspan="8" class="hint">No se encontró ninguna BOLD (4D con al menos 10 volúmenes).</td></tr>`;
-    const prevAnat = $("anat-select").value;
-    $("anat-select").innerHTML = anats.map((a) => `<option value="${a.id}">${esc(a.description || a.name)}</option>`).join("") || '<option value="">No se encontró anatómica</option>';
-    if (anats.some((a) => a.id === prevAnat)) $("anat-select").value = prevAnat;
-    validateRun();
-  }
-
-  function readRows() {
-    const out = {};
-    document.querySelectorAll("#series-body tr[data-id]").forEach((tr) => {
-      out[tr.dataset.id] = {
-        include: tr.querySelector(".inc").checked,
-        tarea: tr.querySelector(".tarea").value,
-        numBlocks: Number(tr.querySelector(".nb").value),
-        blockSeconds: Number(tr.querySelector(".bs").value),
-      };
-    });
-    return out;
-  }
-
-  $("series-body").addEventListener("change", (e) => {
-    const tr = e.target.closest("tr");
-    if (e.target.classList.contains("tarea") && tr) {
-      const t = TAREAS.find((x) => x.value === e.target.value);
-      const s = study.series.find((x) => x.id === tr.dataset.id);
-      if (t && s) {
-        const d = defaultDesign(s, t.taskId);
-        tr.querySelector(".nb").value = d.numBlocks;
-        tr.querySelector(".bs").value = d.blockSeconds;
-        tr.querySelector(".inc").checked = true;
-      }
+      .join("");
+    if (focused) {
+      const el = document.querySelector(`#series-body [data-key="${focused}"]`);
+      if (el) el.focus();
     }
-    validateRun();
-  });
-  $("series-body").addEventListener("input", validateRun);
-  document.querySelectorAll('input[name="modo"]').forEach((r) => r.addEventListener("change", validateRun));
-
-  const lesionBtns = document.querySelectorAll("[data-lesion]");
-  lesionBtns.forEach((b) =>
-    b.addEventListener("click", () => {
-      lesion = b.dataset.lesion === "si";
-      UI.setPressed(lesionBtns, b);
-      $("aviso-lesion").hidden = !lesion;
-      validateRun();
-    })
-  );
-
-  const mode = () => document.querySelector('input[name="modo"]:checked').value;
-
-  // Arma las tareas a procesar y explica lo que falta. Devuelve { tasks, errors }.
-  function buildTasks() {
-    const errors = [];
-    const tasks = [];
-    if (!study) return { tasks, errors: ["Agrega los datos del estudio."] };
-    const m = mode();
-    const rows = readRows();
-    const codes = new Set();
-    for (const s of (study.series || []).filter((x) => x.kind && x.kind.startsWith("bold"))) {
-      const r = rows[s.id];
-      const tr = document.querySelector(`#series-body tr[data-id="${s.id}"]`);
-      const msg = tr && tr.querySelector(".fila-msg");
-      if (msg) msg.textContent = "";
-      if (!r || !r.include) continue;
-      const t = TAREAS.find((x) => x.value === r.tarea);
-      const fail = (text) => {
-        errors.push(`${s.description || s.name}: ${text}`);
-        if (msg) msg.textContent = text;
-      };
-      if (!t) { fail("elige la tarea"); continue; }
-      const d = FsfGen.computeDesign({ taskId: t.taskId, hand: t.hand, numBlocks: r.numBlocks, blockSeconds: r.blockSeconds, tr: s.tr || 2 });
-      if (!d.ok) { fail(d.errors[0]); continue; }
-      if (d.npts !== s.nvols) { fail(`el diseño da ${d.npts} volúmenes y la serie tiene ${s.nvols}`); continue; }
-      if (codes.has(d.code)) { fail(`${d.code} está dos veces`); continue; }
-      if (m === "rapido" && s.kind === "bold_preproc_otro") { fail("usa la BOLD en espacio MNI152NLin6Asym_res-2"); continue; }
-      if (m === "rapido" && s.kind === "bold_preproc" && !s.confounds) { fail("faltan los confounds de esta BOLD"); continue; }
-      if (m === "completo" && s.kind !== "bold") { fail("el modo completo necesita la BOLD sin preprocesar"); continue; }
-      codes.add(d.code);
-      tasks.push({ series: s.id, code: d.code, taskId: t.taskId, design: d, confounds: m === "rapido" ? s.confounds || null : null });
-    }
-    if (!tasks.length && !errors.length) errors.push("Marca al menos una BOLD y elige su tarea.");
-    if (m === "completo") {
-      if (lesion) errors.push("Con lesión el modo completo no aplica (ver aviso).");
-      if (!$("anat-select").value) errors.push("El modo completo necesita una anatómica T1.");
-    }
-    return { tasks, errors };
   }
 
-  function validateRun() {
-    $("anat-field").hidden = mode() !== "completo";
-    const busy = study && ["procesando", "en_cola"].includes(study.status);
-    const { tasks, errors } = buildTasks();
-    $("procesar-error").textContent = study && (study.series || []).length ? errors.join(" ") : "";
-    $("btn-procesar").disabled = !motorOk || busy || !tasks.length || errors.length > 0;
-    $("btn-cancelar").hidden = !busy;
-    return { tasks, errors };
+  function fmtTime(t) {
+    const s = String(t).replace(/\D/g, "");
+    return s.length >= 4 ? `${s.slice(0, 2)}:${s.slice(2, 4)}` : t;
   }
 
-  async function templateText(file) {
-    if (!templates[file]) {
-      const r = await fetch(`data/fsf/${file}`, { cache: "no-cache" });
-      if (!r.ok) throw new Error(`No se pudo leer data/fsf/${file}`);
-      templates[file] = await r.text();
-    }
-    return templates[file];
-  }
-
-  $("btn-procesar").addEventListener("click", async () => {
-    const { tasks, errors } = validateRun();
-    if (errors.length || !tasks.length) return;
+  $("series-body").addEventListener("change", async (e) => {
+    const sel = e.target.closest("select.tarea");
+    if (!sel || !sel.value) return;
     try {
-      const payload = {
-        mode: mode(),
-        lesion,
-        anat: mode() === "completo" ? $("anat-select").value : null,
-        tasks: await Promise.all(tasks.map(async (t) => ({
-          series: t.series,
-          code: t.code,
-          taskId: t.taskId,
-          confounds: t.confounds,
-          fsf: FsfGen.buildFsf(await templateText(t.design.template.file), t.design),
-        }))),
-      };
-      $("registro").textContent = "";
-      await api(`/studies/${study.id}/run`, { method: "POST", body: JSON.stringify(payload) });
-      $("sec-progreso").hidden = false;
-      $("sec-progreso").scrollIntoView({ behavior: "smooth", block: "start" });
+      await api(`/studies/${study.id}/series/${sel.dataset.serie}`, { method: "PATCH", body: JSON.stringify({ code: sel.value }) });
       refresh();
     } catch (err) {
-      $("procesar-error").textContent = err.message;
+      UI.toast(err.message);
+      refresh();
+    }
+  });
+
+  $("series-body").addEventListener("click", async (e) => {
+    const v = e.target.closest("[data-valida]");
+    const r = e.target.closest("[data-reintentar]");
+    try {
+      if (v) await api(`/studies/${study.id}/series/${v.dataset.valida}`, { method: "PATCH", body: JSON.stringify({ valid: true }) });
+      if (r) await api(`/studies/${study.id}/series/${r.dataset.reintentar}/process`, { method: "POST" });
+      if (v || r) refresh();
+    } catch (err) {
+      UI.toast(err.message);
     }
   });
 
   $("btn-cancelar").addEventListener("click", async () => {
     try {
-      const r = await api(`/studies/${study.id}/cancel`, { method: "POST" });
-      UI.toast(r.cancelled ? "Cancelando…" : "Este estudio ya no está en proceso.");
+      await api(`/studies/${study.id}/cancel`, { method: "POST" });
+      UI.toast("Detenido. Puedes reintentar cada serie.");
       refresh();
     } catch (err) {
       UI.toast(err.message);
     }
   });
 
-  // ------------------------------------------------------------------ progreso
+  // ------------------------------------------------------------------ gráficas (SVG + capa de lectura)
+  // Paleta validada con la skill dataviz sobre la superficie oscura (#062b30): azul #338ced, naranja #e76624.
+  const W = 560;
+  const H = 180;
+  const M = { l: 40, r: 10, t: 10, b: 24 };
+
+  // Paso del eje en valores redondos (1, 2 o 5 × 10^k) para unas 3–4 marcas.
+  function niceStep(lo, hi) {
+    const raw = (hi - lo) / 3;
+    const mag = 10 ** Math.floor(Math.log10(raw));
+    return [1, 2, 5, 10].map((k) => k * mag).find((v) => v >= raw);
+  }
+
+  function lineChart({ series, unit, digits = 2, bands = [], ref = null, label }) {
+    const n = Math.max(...series.map((s) => s.values.length));
+    if (!n) return `<p class="hint">Sin datos.</p>`;
+    const all = series.flatMap((s) => s.values).concat(ref ? [ref.value] : []);
+    let lo = Math.min(...all);
+    let hi = Math.max(...all);
+    if (lo > 0 && unit === "mm") lo = 0;
+    if (hi - lo < 1e-9) hi = lo + 1;
+    const step = niceStep(lo, hi);
+    lo = Math.floor(lo / step) * step;
+    hi = Math.ceil(hi / step) * step;
+    const x = (i) => M.l + (i / Math.max(1, n - 1)) * (W - M.l - M.r);
+    const y = (v) => M.t + (1 - (v - lo) / (hi - lo)) * (H - M.t - M.b);
+    const path = (vals) => vals.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+    const ticks = [];
+    for (let t = lo; t <= hi + step / 2; t += step) ticks.push(Math.abs(t) < step / 1e6 ? 0 : t);
+    const tickDigits = step < 1 ? 1 : 0;
+    const bandRects = bands
+      .map(([a, b]) => `<rect class="banda" x="${x(a).toFixed(1)}" y="${M.t}" width="${Math.max(1, x(Math.min(b, n - 1)) - x(a)).toFixed(1)}" height="${H - M.t - M.b}"/>`)
+      .join("");
+    const refLine = ref
+      ? `<line class="corte" x1="${M.l}" x2="${W - M.r}" y1="${y(ref.value).toFixed(1)}" y2="${y(ref.value).toFixed(1)}"/>
+         <text class="corte-txt" x="${W - M.r - 2}" y="${(y(ref.value) - 5).toFixed(1)}" text-anchor="end">${esc(ref.label)}</text>`
+      : "";
+    const data = JSON.stringify(series.map((s) => ({ name: s.name, values: s.values })));
+    return `<div class="grafico" data-series='${esc(data)}' data-n="${n}" data-unit="${esc(unit)}" data-digits="${digits}">
+      <ul class="grafico-leyenda">
+        ${series.map((s) => `<li><span class="clave ${s.cls}"></span>${esc(s.name)}</li>`).join("")}
+        ${bands.length ? `<li><span class="clave banda"></span>activación</li>` : ""}
+      </ul>
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">
+        ${bandRects}
+        ${ticks.map((t) => `<line class="rejilla" x1="${M.l}" x2="${W - M.r}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}"/>
+          <text x="${M.l - 6}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end">${num(t, tickDigits)}</text>`).join("")}
+        ${refLine}
+        ${series.map((s) => `<path class="linea ${s.cls}" d="${path(s.values)}"/>`).join("")}
+        <text x="${M.l}" y="${H - 6}">vol. 1</text>
+        <text x="${W - M.r}" y="${H - 6}" text-anchor="end">vol. ${n}</text>
+        <line class="cursor" x1="0" x2="0" y1="${M.t}" y2="${H - M.b}" visibility="hidden"/>
+        <rect class="captura" x="${M.l}" y="0" width="${W - M.l - M.r}" height="${H}" tabindex="0"
+          aria-label="Recorrer los volúmenes con las flechas"/>
+      </svg>
+      <div class="grafico-tip" hidden></div>
+    </div>`;
+  }
+
+  // Cursor vertical que se ajusta al volumen más cercano; una sola lectura con todas las series.
+  function wireCharts(root) {
+    root.querySelectorAll(".grafico:not([data-listo])").forEach((g) => {
+      g.dataset.listo = "1";
+      const svg = g.querySelector("svg");
+      const cap = g.querySelector(".captura");
+      const cur = g.querySelector(".cursor");
+      const tip = g.querySelector(".grafico-tip");
+      const series = JSON.parse(g.dataset.series);
+      const n = Number(g.dataset.n);
+      const unit = g.dataset.unit;
+      const digits = Number(g.dataset.digits);
+      let idx = null;
+      const show = (i) => {
+        idx = Math.max(0, Math.min(n - 1, i));
+        const px = M.l + (idx / Math.max(1, n - 1)) * (W - M.l - M.r);
+        cur.setAttribute("x1", px);
+        cur.setAttribute("x2", px);
+        cur.setAttribute("visibility", "visible");
+        tip.replaceChildren();
+        const head = document.createElement("div");
+        head.className = "tip-head";
+        head.textContent = `Volumen ${idx + 1}`;
+        tip.appendChild(head);
+        series.forEach((s, k) => {
+          const row = document.createElement("div");
+          const key = document.createElement("span");
+          key.className = `clave ${k === 0 ? "s1" : "s2"}`;
+          const val = document.createElement("strong");
+          const v = s.values[idx];
+          val.textContent = v == null ? "—" : `${num(v, digits)}${unit ? " " + unit : ""}`;
+          const name = document.createElement("span");
+          name.textContent = s.name;
+          row.append(key, val, name);
+          tip.appendChild(row);
+        });
+        tip.hidden = false;
+        const rect = svg.getBoundingClientRect();
+        const left = (px / W) * rect.width;
+        tip.style.left = `${Math.min(rect.width - tip.offsetWidth, Math.max(0, left + 12))}px`;
+      };
+      const hide = () => {
+        cur.setAttribute("visibility", "hidden");
+        tip.hidden = true;
+      };
+      cap.addEventListener("pointermove", (e) => {
+        const rect = svg.getBoundingClientRect();
+        const sx = ((e.clientX - rect.left) / rect.width) * W;
+        show(Math.round(((sx - M.l) / (W - M.l - M.r)) * (n - 1)));
+      });
+      cap.addEventListener("pointerleave", hide);
+      cap.addEventListener("blur", hide);
+      cap.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+          e.preventDefault();
+          show((idx == null ? 0 : idx) + (e.key === "ArrowRight" ? 1 : -1));
+        }
+      });
+      cap.addEventListener("focus", () => show(idx == null ? 0 : idx));
+    });
+  }
+
+  function motionChart(r) {
+    const m = r.motion || {};
+    if (!(m.abs || []).length) return `<p class="hint">FEAT no dejó la estimación de movimiento.</p>`;
+    return lineChart({
+      series: [
+        { name: "absoluto", cls: "s1", values: m.abs },
+        { name: "relativo", cls: "s2", values: [null, ...(m.rel || [])].slice(0, m.abs.length).map((v) => (v == null ? 0 : v)) },
+      ],
+      unit: "mm",
+      ref: { value: m.cutoff_mm, label: `límite ${num(m.cutoff_mm, 1)} mm` },
+      label: `Movimiento por volumen. Máximo ${num(m.max_abs)} mm; límite ${num(m.cutoff_mm, 1)} mm.`,
+    });
+  }
+
+  function activationBands(d, n) {
+    if (!d || !d.blockSeconds || !d.tr) return [];
+    const per = Math.round(d.blockSeconds / d.tr);
+    const out = [];
+    // FEAT con phase 0: el primer bloque es de reposo.
+    for (let start = per; start < n; start += 2 * per) out.push([start, start + per]);
+    return out;
+  }
+
+  function signalChart(r) {
+    const s = r.signal || {};
+    if (!(s.data || []).length) return `<p class="hint">FEAT no dejó la serie temporal.</p>`;
+    const mean = s.data.reduce((a, b) => a + b, 0) / s.data.length || 1;
+    const pct = (v) => ((v - mean) / mean) * 100;
+    return lineChart({
+      series: [
+        { name: s.kind === "pico" ? "señal (vóxel pico)" : "señal del clúster", cls: "s1", values: s.data.map(pct) },
+        { name: "modelo", cls: "s2", values: (s.fit || []).map(pct) },
+      ],
+      unit: "%",
+      digits: 2,
+      bands: activationBands(r.design, s.data.length),
+      label: `Señal frente al modelo de bloques. Correlación ${num(s.r)}.`,
+    });
+  }
+
+  // ------------------------------------------------------------------ visor
+  function zRange(r, mapRel) {
+    const z = r.zstat || {};
+    const max = z.z_max > 2.3 ? z.z_max : 6;
+    return { min: 2.3, max: Math.ceil(max * 10) / 10, map: mapRel };
+  }
+
+  // Una vista de resultados (en caliente o completo) con su propio visor.
+  function ResultsView(hostId, key) {
+    const st = { code: null, pick: {}, space: "mni", nv: null, loaded: null, sig: null, thr: {}, result: null };
+
+    function dropViewer() {
+      if (st.nv) {
+        try {
+          const ext = st.nv.gl && st.nv.gl.getExtension("WEBGL_lose_context");
+          if (ext) ext.loseContext();
+        } catch (e) { /* nada */ }
+      }
+      st.nv = null;
+      st.loaded = null;
+    }
+
+    function reset() {
+      dropViewer();
+      Object.assign(st, { code: null, pick: {}, sig: null, thr: {}, result: null });
+      $(hostId).innerHTML = "";
+    }
+
+    // groups: [{ code, options: [{ id, label, result, valid }] }]
+    function render(groups) {
+      const host = $(hostId);
+      if (!groups.length) {
+        if (host.innerHTML) reset();
+        return;
+      }
+      if (!groups.some((g) => g.code === st.code)) st.code = groups[0].code;
+      const g = groups.find((x) => x.code === st.code);
+      if (!g.options.some((o) => o.id === st.pick[g.code])) st.pick[g.code] = (g.options.find((o) => o.valid) || g.options[0]).id;
+      const opt = g.options.find((o) => o.id === st.pick[g.code]);
+      const r = opt.result;
+      const views = r.views || {};
+      const space = views[st.space] ? st.space : ESPACIOS.map(([k]) => k).find((k) => views[k]);
+      st.result = r;
+
+      const tabs = `<div class="tabs" role="tablist" aria-label="Tareas">
+        ${groups.map((x) => {
+          const vo = x.options.find((o) => o.id === st.pick[x.code]) || x.options.find((o) => o.valid) || x.options[0];
+          const v = vo.result.verdict;
+          return `<button type="button" role="tab" class="tab" data-tab="${esc(x.code)}" aria-selected="${x.code === st.code}"
+            tabindex="${x.code === st.code ? 0 : -1}"><span class="punto" data-estado="${v ? VEREDICTO[v][0] : "apagado"}"></span>${esc(x.code)}</button>`;
+        }).join("")}
+      </div>`;
+
+      const sig = JSON.stringify([st.code, opt.id, r.verdict, Object.keys(views), r.peaks && r.peaks.length, r.align_error, groups.map((x) => x.options.length)]);
+      if (sig === st.sig) {
+        host.querySelector(".tabs").outerHTML = tabs;
+        return;
+      }
+      st.sig = sig;
+      const [vEstado, vTexto] = r.verdict ? VEREDICTO[r.verdict] : ["apagado", "—"];
+      const picker = g.options.length > 1
+        ? `<label class="selector-serie"><span class="visually-hidden">Serie</span><select data-pick="${esc(g.code)}">
+            ${g.options.map((o) => `<option value="${esc(o.id)}" ${o.id === opt.id ? "selected" : ""}>${esc(o.label)}</option>`).join("")}
+          </select></label>`
+        : `<span class="hint">${esc(opt.label)}</span>`;
+      const espacio = `<div class="segmented-options" role="group" aria-label="Fondo del mapa">
+        ${ESPACIOS.map(([k, l]) => {
+          const ok = !!views[k];
+          return `<button type="button" class="seg-btn${k === space ? " active" : ""}" data-espacio="${k}" aria-pressed="${k === space}"
+            ${ok ? "" : `disabled title="${k === "bold" ? "" : "Se alinea cuando llega la T1"}"`}>${l}</button>`;
+        }).join("")}
+      </div>`;
+      const thr = st.thr[st.code] || 2.3;
+      const zr = zRange(r);
+      const checks = (r.checks || [])
+        .map((c) => `<li data-estado="${c.state}">
+            <span class="ind-icono" aria-hidden="true">${UI.icon(c.state === "ok" ? "check" : "alert")}</span>
+            <span class="ind-nombre">${esc(c.label)}</span>
+            <strong class="ind-valor">${esc(c.value)}</strong>
+            <span class="ind-nota">${esc(c.note)}</span>
+          </li>`)
+        .join("");
+      const peaks = (r.peaks || []).filter((p) => p.mni);
+      const picos = peaks.length
+        ? `<h4 class="sub-titulo">Picos (MNI)</h4><ol class="picos">${peaks
+            .map((p) => `<li><span>${esc(p.label || "sin etiqueta en Harvard-Oxford")}</span>
+              <span class="hint">z ${num(p.z_max, 1)} · ${p.voxels} vóx. · (${p.mni.map((v) => Math.round(v)).join(", ")})</span></li>`)
+            .join("")}</ol>`
+        : "";
+
+      dropViewer();
+      host.innerHTML = `${tabs}
+        <div class="res" role="tabpanel">
+          <div class="res-head">
+            <span class="sello lleno-suave" data-estado="${vEstado}">${vTexto}</span>
+            <span class="res-motivo">${esc(r.reason || "")}</span>
+            <span class="res-serie">${picker}</span>
+          </div>
+          <div class="visor-barra">
+            ${espacio}
+            <span class="hint visor-estado" id="${key}-estado"></span>
+          </div>
+          <div class="visor">
+            <canvas id="${key}-canvas" aria-label="Mapa z de ${esc(st.code)}"></canvas>
+            <div class="visor-leyenda">
+              <div class="ley-fila"><span class="ley-z">z</span><span class="ley-barra"></span></div>
+              <div class="ley-fila ley-nums"><span id="${key}-thr">${num(thr, 1)}</span><span>${num(zr.max, 1)}</span></div>
+              <input type="range" id="${key}-umbral" min="2.3" max="${zr.max}" step="0.1" value="${thr}" aria-label="Umbral z">
+            </div>
+          </div>
+          ${r.align_error ? `<p class="hint">${UI.icon("alert")} ${esc(r.align_error)}</p>` : ""}
+          <div class="res-graficos">
+            <figure><figcaption>Movimiento</figcaption>${motionChart(r)}</figure>
+            <figure><figcaption>Seguimiento de la tarea</figcaption>${signalChart(r)}</figure>
+          </div>
+          <div class="res-datos">
+            <ul class="indicadores">${checks}</ul>
+            <div>${picos}
+              <div class="fila-acciones res-enlaces">
+                <a class="btn-ghost btn-sm" href="${fileUrl(r.report)}" target="_blank" rel="noopener">${UI.icon("external")} Reporte de FEAT</a>
+                <a class="btn-ghost btn-sm" href="${fileUrl(r.feat_dir + "/thresh_zstat1.nii.gz")}" download>${UI.icon("download")} thresh_zstat1</a>
+              </div>
+            </div>
+          </div>
+        </div>`;
+      wireCharts(host);
+      showMap(r, space);
+    }
+
+    async function showMap(r, space) {
+      const view = (r.views || {})[space];
+      const status = $(`${key}-estado`);
+      if (!view) return;
+      const loadKey = `${view.bg}|${view.map}`;
+      if (st.loaded === loadKey) return;
+      st.loaded = loadKey;
+      for (let n = 0; n < 50 && !window.niivue; n++) await new Promise((res) => setTimeout(res, 100));
+      if (!window.niivue) {
+        status.textContent = "No se pudo cargar el visor.";
+        return;
+      }
+      try {
+        if (!st.nv) {
+          st.nv = new niivue.Niivue({ backColor: [0.004, 0.07, 0.08, 1], show3Dcrosshair: false, isColorbar: false,
+            crosshairColor: [0.49, 0.78, 0.85, 1], crosshairWidth: 1, isOrientCube: false });
+          await st.nv.attachTo(`${key}-canvas`);
+          st.nv.setSliceType(st.nv.sliceTypeMultiplanar);
+          st.nv.setMultiplanarLayout(3); // fila: axial, coronal y sagital lado a lado
+        }
+        const zr = zRange(r);
+        const thr = st.thr[st.code] || 2.3;
+        const bg = view.bg === "mni" ? { url: `${MOTOR}/recursos/mni?res=1`, name: "MNI152_T1_1mm_brain.nii.gz" } : { url: fileUrl(view.bg), name: view.bg.split("/").pop() };
+        status.textContent = "Cargando…";
+        await st.nv.loadVolumes([
+          { ...bg, colormap: "gray" },
+          { url: fileUrl(view.map), name: view.map.split("/").pop(), colormap: "warm", cal_min: thr, cal_max: zr.max, opacity: 0.9 },
+        ]);
+        if (st.loaded !== loadKey) return; // cambió mientras cargaba
+        status.textContent = { mni: "MNI152 1 mm de FSL", t1: "T1 del paciente", bold: "Imagen funcional (example_func)" }[space];
+      } catch (err) {
+        status.textContent = `No se pudo mostrar: ${err.message}`;
+        st.loaded = null;
+      }
+    }
+
+    const host = $(hostId);
+    host.addEventListener("click", (e) => {
+      const tab = e.target.closest("[data-tab]");
+      const esp = e.target.closest("[data-espacio]");
+      if (tab) {
+        st.code = tab.dataset.tab;
+        st.sig = null;
+        renderResults();
+        const t = host.querySelector(`[data-tab="${CSS.escape(st.code)}"]`);
+        if (t) t.focus();
+      }
+      if (esp && !esp.disabled && st.result) {
+        st.space = esp.dataset.espacio;
+        UI.setPressed(host.querySelectorAll("[data-espacio]"), esp);
+        showMap(st.result, st.space);
+      }
+    });
+    host.addEventListener("keydown", (e) => {
+      const tab = e.target.closest("[data-tab]");
+      if (!tab || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+      const all = [...host.querySelectorAll("[data-tab]")];
+      const i = all.indexOf(tab) + (e.key === "ArrowRight" ? 1 : -1);
+      const next = all[(i + all.length) % all.length];
+      if (next) next.click();
+    });
+    host.addEventListener("change", (e) => {
+      const pick = e.target.closest("[data-pick]");
+      if (pick) {
+        st.pick[pick.dataset.pick] = pick.value;
+        st.sig = null;
+        renderResults();
+      }
+    });
+    host.addEventListener("input", (e) => {
+      if (e.target.id !== `${key}-umbral` || !st.nv || st.nv.volumes.length < 2) return;
+      const v = Number(e.target.value);
+      st.thr[st.code] = v;
+      $(`${key}-thr`).textContent = num(v, 1);
+      st.nv.volumes[1].cal_min = v;
+      st.nv.updateGLVolume();
+    });
+
+    return { render, reset };
+  }
+
+  const hot = ResultsView("resultados", "caliente");
+  const full = ResultsView("resultados-completo", "completo");
+
+  // ------------------------------------------------------------------ 3 · resultados en caliente
+  function renderResults() {
+    if (!study) return;
+    const groups = {};
+    [...(study.series || [])]
+      .filter((s) => s.result && s.code && s.status !== "feat")
+      .sort(byNumber)
+      .forEach((s) => {
+        (groups[s.code] = groups[s.code] || []).push({
+          id: s.id,
+          label: `${s.id}${s.valid ? " · válida" : s.valid === false ? " · descartada" : ""}`,
+          result: s.result,
+          valid: !!s.valid,
+        });
+      });
+    const list = Object.keys(groups)
+      .map((code) => ({ code, options: groups[code], first: Math.min(...groups[code].map((o) => numberOf(o.id))) }))
+      .sort((a, b) => a.first - b.first);
+    $("sec-resultados").hidden = !list.length;
+    hot.render(list);
+    renderFullResults();
+  }
+
+  function numberOf(id) {
+    const s = (study.series || []).find((x) => x.id === id);
+    return s ? s.number || 0 : 0;
+  }
+
+  // ------------------------------------------------------------------ 4 · procesamiento completo
+  function fullPlan() {
+    const series = study ? study.series || [] : [];
+    const t1 = series.find((s) => s.kind === "anat" && s.valid);
+    const tasks = series.filter((s) => s.kind === "bold" && s.valid && s.code && s.design && !s.design.error).sort(byNumber);
+    return { t1, tasks };
+  }
+
+  function renderFull() {
+    const { t1, tasks } = fullPlan();
+    const hasRun = study.status && study.status !== "nuevo";
+    $("sec-completo").hidden = !tasks.length && !hasRun;
+    $("completo-resumen").textContent = tasks.length
+      ? `fMRIPrep (paso 8A) → confounds → FEAT con ${t1 ? `la T1 ${t1.id}` : "la T1 (falta)"} y ${tasks.map((s) => `${s.code} (${s.id})`).join(", ")}. Tarda de 1 a 2 horas.`
+      : "";
+    const busy = ["procesando", "en_cola"].includes(study.status);
+    const sello = $("estado-sello");
+    sello.hidden = !hasRun;
+    if (hasRun) {
+      const [e, t] = STUDY_SELLO[study.status] || ["apagado", study.status];
+      UI.setSello(sello, e, t, false);
+    }
+    const stages = study.stages || [];
+    $("pasos").innerHTML = stages
+      .map((s) => `<li class="paso" data-estado="${s.status}">
+          <span class="paso-marca" aria-hidden="true"></span>
+          <span>${esc(s.label)}${s.error ? `<br><span class="field-error">${esc(s.error)}</span>` : ""}</span>
+          <span class="paso-tiempo">${s.status === "corriendo" ? "…" : fmtSecs(s.seconds)}</span>
+        </li>`)
+      .join("") + (study.error && !stages.some((s) => s.error) ? `<li class="paso" data-estado="error"><span class="paso-marca"></span><span class="field-error">${esc(study.error)}</span><span></span></li>` : "");
+    $("btn-procesar").textContent = "";
+    $("btn-procesar").insertAdjacentHTML("beforeend", `${UI.icon("play")} ${busy ? "En proceso…" : "Procesar con fMRIPrep"}`);
+    renderFullControls();
+  }
+
+  function renderFullControls() {
+    if (!study) {
+      $("btn-procesar").disabled = true;
+      return;
+    }
+    const { t1, tasks } = fullPlan();
+    const busy = ["procesando", "en_cola"].includes(study.status);
+    if (!$("procesar-error").dataset.api) $("procesar-error").textContent = !lesion && !t1 && tasks.length ? "Falta la anatómica T1." : "";
+    $("btn-procesar").disabled = !motorOk || busy || lesion || !t1 || !tasks.length;
+  }
+
+  function renderFullResults() {
+    const res = study.results || [];
+    full.render(res.map((r) => ({ code: r.code, options: [{ id: r.code, label: `${r.series || ""} · fMRIPrep`, result: r, valid: true }] })));
+  }
+
   function fmtSecs(s) {
     if (s == null) return "";
     s = Math.round(s);
@@ -581,144 +1001,28 @@
     return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min ${String(ss).padStart(2, "0")} s`;
   }
 
-  function renderProgress() {
-    const stages = study.stages || [];
-    const [estado, texto] = STATUS_SELLO[study.status] || ["apagado", study.status];
-    UI.setSello($("estado-sello"), estado, texto, study.status === "procesando");
-    if (!stages.length && !["procesando", "en_cola"].includes(study.status)) {
-      $("sec-progreso").hidden = !study.error;
-    } else {
-      $("sec-progreso").hidden = false;
-    }
-    const ol = $("pasos");
-    ol.innerHTML = stages
-      .map((s) => `<li class="paso" data-estado="${s.status}" data-inicio="${s.status === "corriendo" ? esc(s.started) : ""}">
-          <span class="paso-marca" aria-hidden="true"></span>
-          <span>${esc(s.label)}${s.error ? `<br><span class="field-error">${esc(s.error)}</span>` : ""}</span>
-          <span class="paso-tiempo">${s.status === "corriendo" ? "…" : fmtSecs(s.seconds)}</span>
-        </li>`)
-      .join("") + (study.error && !stages.some((s) => s.error) ? `<li class="paso" data-estado="error"><span class="paso-marca"></span><span class="field-error">${esc(study.error)}</span><span></span></li>` : "");
-    const run = study.run;
-    $("tiempo-total").textContent = run && run.seconds != null ? `Tiempo total del procesamiento: ${fmtSecs(run.seconds)}.` : "";
-    clearInterval(runTimer);
-    if (stages.some((s) => s.status === "corriendo")) {
-      runTimer = setInterval(() => {
-        document.querySelectorAll('.paso[data-estado="corriendo"]').forEach((li) => {
-          const t0 = Date.parse(li.dataset.inicio);
-          if (t0) li.querySelector(".paso-tiempo").textContent = fmtSecs((Date.now() - t0) / 1000);
-        });
-      }, 1000);
-    }
-  }
+  const lesionBtns = document.querySelectorAll("[data-lesion]");
+  lesionBtns.forEach((b) =>
+    b.addEventListener("click", () => {
+      lesion = b.dataset.lesion === "si";
+      UI.setPressed(lesionBtns, b);
+      $("aviso-lesion").hidden = !lesion;
+      renderFullControls();
+    })
+  );
 
-  // ------------------------------------------------------------------ resultados
-  function motionChart(qc) {
-    const w = 640;
-    const h = 150;
-    const pad = 28;
-    const abs = qc.abs || [];
-    const rel = qc.rel || [];
-    if (!abs.length) return `<p class="hint">FEAT no dejó la estimación de movimiento (mc/).</p>`;
-    const ymax = Math.max(qc.cutoff_mm * 1.2, ...abs, ...rel);
-    const x = (i, n) => pad + (i / Math.max(1, n - 1)) * (w - pad - 8);
-    const y = (v) => h - pad + 4 - (v / ymax) * (h - pad - 8);
-    const line = (arr) => arr.map((v, i) => `${x(i, arr.length).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
-    const yc = y(qc.cutoff_mm).toFixed(1);
-    return `<svg class="grafico-mov" viewBox="0 0 ${w} ${h}" role="img"
-        aria-label="Desplazamiento por volumen: máximo absoluto ${qc.max_abs} mm, corte ${qc.cutoff_mm} mm">
-      <line x1="${pad}" y1="${h - pad + 4}" x2="${w - 8}" y2="${h - pad + 4}" class="eje"/>
-      <line x1="${pad}" y1="${yc}" x2="${w - 8}" y2="${yc}" class="corte"/>
-      <text x="${w - 10}" y="${Number(yc) - 5}" text-anchor="end" class="corte-txt">corte ${qc.cutoff_mm} mm</text>
-      <polyline points="${line(abs)}" class="serie-abs"/>
-      <polyline points="${line(rel)}" class="serie-rel"/>
-      <text x="${pad - 6}" y="${y(0) + 4}" text-anchor="end">0</text>
-      <text x="${pad - 6}" y="${y(ymax) + 10}" text-anchor="end">${ymax.toFixed(1)}</text>
-      <text x="${pad}" y="${h - 6}">vol 1</text>
-      <text x="${w - 8}" y="${h - 6}" text-anchor="end">vol ${abs.length}</text>
-    </svg>
-    <p class="leyenda"><span class="ley-abs"></span> absoluto (mm) <span class="ley-rel"></span> relativo al volumen anterior (mm)</p>`;
-  }
-
-  function renderResults() {
-    const res = study.results || [];
-    $("sec-resultados").hidden = !res.length;
-    const host = $("resultados");
-    const have = new Set([...host.querySelectorAll("[data-feat]")].map((el) => el.dataset.feat));
-    if (res.length === have.size && res.every((r) => have.has(r.feat_dir))) return; // ya dibujados
-    viewers.splice(0);
-    host.innerHTML = res.map((r, i) => {
-      const qc = r.qc || {};
-      const pass = qc.pass;
-      const z = r.zstat || {};
-      const fp = qc.fmriprep;
-      return `<article class="resultado" data-code="${esc(r.code)}" data-feat="${esc(r.feat_dir)}">
-        <header class="resultado-head">
-          <h3>${esc(r.code)}</h3>
-          <span class="sello${pass ? "" : " lleno"}" data-estado="${pass ? "ok" : "error"}">
-            ${pass ? "movimiento dentro del corte" : "movimiento sobre el corte"}</span>
-          <span class="hint">${esc(r.series)} · ${esc(r.space)}${r.confounds ? " · con confounds" : " · sin confounds"}</span>
-        </header>
-        <dl class="fsf-resumen">
-          <div><dt>Desplaz. máx.</dt><dd>${qc.max_abs != null ? qc.max_abs.toFixed(2) + " mm" : "—"}</dd></div>
-          <div><dt>Relativo medio</dt><dd>${qc.mean_rel != null ? qc.mean_rel.toFixed(2) + " mm" : "—"}</dd></div>
-          ${fp ? `<div><dt>FD fMRIPrep</dt><dd>${fp.fd_mean} / ${fp.fd_max} mm</dd></div>` : ""}
-          <div><dt>z máx.</dt><dd>${z.z_max != null ? z.z_max.toFixed(1) : "—"}</dd></div>
-          <div><dt>Voxeles z > 2.3</dt><dd>${z.voxels != null ? z.voxels : "—"}</dd></div>
-        </dl>
-        ${motionChart(qc)}
-        ${z.voxels === 0 ? `<div class="aviso" data-tipo="espera">${UI.icon("info")}<span>Sin activación significativa tras el umbral de FEAT. Revisa en el reporte que la señal siga el diseño de bloques y que la tarea y el diseño sean los correctos.</span></div>` : ""}
-        <div class="visor">
-          <canvas id="visor-${i}" aria-label="Mapa z de ${esc(r.code)} sobre ${r.background === "mni" ? "MNI152 2 mm" : "la imagen funcional"}"></canvas>
-          <p class="hint visor-estado" id="visor-estado-${i}">Cargando visor…</p>
-        </div>
-        <div class="fila-acciones">
-          <a class="btn-secondary" href="${fileUrl(r.report)}" target="_blank" rel="noopener">${UI.icon("external")} Reporte de FEAT</a>
-          <a class="btn-ghost" href="${fileUrl(r.thresh_zstat)}" download>${UI.icon("download")} thresh_zstat1.nii.gz</a>
-        </div>
-      </article>`;
-    }).join("") + `<div class="fila-acciones borrar-fila">
-        <button type="button" class="btn-danger" id="btn-borrar-actual">${UI.icon("trash")} Borrar estudio</button>
-        <span class="hint">Borra del equipo todo lo que el motor guardó de este estudio.</span>
-      </div>`;
-    $("btn-borrar-actual").addEventListener("click", () => askDelete(study.id, study.label));
-    res.forEach((r, i) => showViewer(r, i));
-  }
-
-  async function showViewer(r, i) {
-    const status = $(`visor-estado-${i}`);
-    const wait = async () => {
-      for (let n = 0; n < 50 && !window.niivue; n++) await new Promise((res) => setTimeout(res, 100));
-    };
-    await wait();
-    if (!window.niivue) {
-      status.textContent = "No se pudo cargar el visor (vendor/niivue).";
-      return;
-    }
+  $("btn-procesar").addEventListener("click", async () => {
     try {
-      const nv = new niivue.Niivue({ backColor: [0.03, 0.07, 0.06, 1], show3Dcrosshair: false, isColorbar: true, crosshairColor: [0.42, 0.79, 0.75, 1] });
-      await nv.attachTo(`visor-${i}`);
-      const bg = r.background === "mni" ? { url: `${MOTOR}/recursos/mni`, name: "MNI152_T1_2mm_brain.nii.gz" } : { url: fileUrl(r.background), name: "example_func.nii.gz" };
-      const zmax = r.zstat && r.zstat.z_max > 2.3 ? r.zstat.z_max : 6;
-      await nv.loadVolumes([
-        { ...bg, colormap: "gray" },
-        { url: fileUrl(r.thresh_zstat), name: "thresh_zstat1.nii.gz", colormap: "warm", cal_min: 2.3, cal_max: zmax, opacity: 0.9 },
-      ]);
-      nv.setSliceType(nv.sliceTypeMultiplanar);
-      viewers.push(nv);
-      status.textContent = `Fondo: ${r.background === "mni" ? "MNI152 2 mm de FSL" : "example_func de FEAT"} · mapa z umbralizado (2,3 a ${zmax.toLocaleString("es-CO", { maximumFractionDigits: 1 })}). Clic para mover el cursor.`;
+      delete $("procesar-error").dataset.api;
+      await api(`/studies/${study.id}/full`, { method: "POST", body: JSON.stringify({ lesion }) });
+      refresh();
     } catch (err) {
-      status.textContent = `No se pudo mostrar el visor: ${err.message}`;
+      $("procesar-error").dataset.api = "1";
+      $("procesar-error").textContent = err.message;
     }
-  }
+  });
 
   // ------------------------------------------------------------------ inicio
-  fetch("data/investigacion-tasks.json")
-    .then((r) => r.json())
-    .then((d) => {
-      d.tasks.forEach((t) => (standards[t.id] = { numBlocks: t.standardNumBlocks, blockSeconds: t.duracionEstandarBloque }));
-    })
-    .catch(() => {});
-
   $("motor-retry").addEventListener("click", checkMotor);
   checkMotor();
   // Sin motor se reintenta cada 8 s; con motor se confirma cada 20 s que siga vivo.
@@ -730,4 +1034,9 @@
       checkMotor();
     }
   }, 8000);
+  // Mientras se vigila una carpeta: el sello dice cuándo se revisó y se refresca el estado cada 5 s.
+  setInterval(updateWatchHint, 1000);
+  setInterval(() => {
+    if (motorOk && study && study.watch && study.watch.active && !document.hidden) refresh().catch(() => {});
+  }, 5000);
 })();

@@ -40,9 +40,12 @@ def new_study(label: str) -> dict:
         "id": sid,
         "label": clean or sid,
         "created": now_iso(),
-        "status": "nuevo",  # nuevo | listo | en_cola | procesando | terminado | error | cancelado
-        "sources": [],
-        "series": [],
+        "status": "nuevo",  # modo completo: nuevo | procesando | terminado | error | cancelado
+        "watch": None,      # {"path", "active", "since"}: carpeta de exportación vigilada
+        "series": [],       # una entrada por serie, con su estado (ver pipeline.py)
+        "valid_choice": {},  # tarea → serie elegida a mano como válida
+        "confounds_files": [],
+        "t1": None,
         "run": None,
         "stages": [],
         "results": [],
@@ -93,11 +96,20 @@ def exists(sid: str) -> bool:
         return False
 
 
-def recover_after_restart() -> None:
-    """Al arrancar, nada está corriendo: lo que quedó en cola o procesando se marca como interrumpido."""
+# Estado de la serie → trabajo que hay que repetir si el motor se reinició en medio.
+RESUME = {"en_cola": "convert", "convirtiendo": "convert", "feat": "feat", "alineando": "align",
+          "preparando": "t1"}
+
+
+def recover_after_restart() -> list[tuple[str, str, str]]:
+    """Al arrancar nada está corriendo. Devuelve los trabajos por serie que hay que reencolar.
+
+    El modo completo (horas) no se reanuda solo: se marca como interrumpido.
+    """
+    jobs: list[tuple[str, str, str]] = []
     if not settings.data_dir.is_dir():
-        return
-    for p in settings.data_dir.iterdir():
+        return jobs
+    for p in sorted(settings.data_dir.iterdir()):
         f = p / "study.json"
         if not f.is_file():
             continue
@@ -105,13 +117,24 @@ def recover_after_restart() -> None:
             meta = json.loads(f.read_text(encoding="utf-8"))
         except ValueError:
             continue
+        changed = False
         if meta.get("status") in ("en_cola", "procesando"):
             meta["status"] = "error"
             meta["error"] = "El motor se reinició mientras este estudio estaba en proceso. Vuelve a procesarlo."
             for s in meta.get("stages", []):
                 if s.get("status") == "corriendo":
                     s["status"] = "error"
+            changed = True
+        if (meta.get("t1") or {}).get("status") == "preparando":
+            meta["t1"] = None
+            changed = True
+        for s in meta.get("series", []):
+            kind = RESUME.get(s.get("status"))
+            if kind:
+                jobs.append((meta["id"], s["id"], kind))
+        if changed:
             save(meta)
+    return jobs
 
 
 def list_studies() -> list[dict]:

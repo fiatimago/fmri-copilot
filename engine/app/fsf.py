@@ -1,8 +1,9 @@
 """Prepara el .fsf final para FEAT sin GUI.
 
-El diseño lo genera la página (docs/js/fsf.js) a partir de la plantilla institucional. Aquí solo:
-  1. se verifica que el texto recibido salga de una plantilla y que difiera solo en los campos permitidos;
-  2. se escriben las rutas reales (feat_files, outputdir), los confounds y el total de voxeles,
+  1. `design_for` + `build_fsf` arman el diseño a partir de la plantilla institucional (100x20 o 150x30),
+     igual que docs/js/fsf.js: solo se reescriben los campos que cambian;
+  2. `check_against_templates` verifica que el texto salga de una plantilla y difiera solo en esos campos;
+  3. `finalize` escribe las rutas reales (feat_files, outputdir), los confounds y el total de voxeles,
      igual que haría la GUI de FEAT al cargar los datos.
 """
 from __future__ import annotations
@@ -91,15 +92,65 @@ def check_against_templates(text: str, fsf_dir: Path) -> str:
     raise ValueError("El diseño no corresponde a ninguna plantilla institucional")
 
 
-# FEAT lee el .fsf como Tcl: dentro de "..." se sustituyen $, [, ] y \.
-_TCL_UNSAFE = re.compile(r'["$\[\]\\{}\n\r]')
+# FEAT lee el .fsf como Tcl y después pasa las rutas a sh sin comillas: solo se aceptan caracteres seguros.
+_PATH_OK = re.compile(r"^[A-Za-z0-9._/+-]+$")
 
 
 def q(s: str) -> str:
     s = str(s)
-    if _TCL_UNSAFE.search(s):
-        raise ValueError(f"La ruta {s!r} tiene caracteres que FEAT no acepta ($ [ ] \\ {{ }} \" o saltos de línea)")
+    if not _PATH_OK.match(s):
+        raise ValueError(f"La ruta {s!r} tiene caracteres que FEAT no acepta (solo letras, números, . _ - + y /)")
     return '"' + s + '"'
+
+
+# ---- diseño automático (mismo cálculo que docs/js/fsf.js) ------------------------------------
+
+# Códigos de FEAT (guía de procesamiento, paso 10.1).
+TASK_CODES = ("MOTOR_DER", "MOTOR_IZQ", "MENV", "MEV", "LH", "LVV")
+
+# Volúmenes de la serie → (bloques, segundos por bloque). Guía de validación, tabla 3.1.
+DESIGN_BY_NVOLS = {100: (10, 20), 150: (10, 30), 60: (6, 20)}
+
+# Segundos por bloque → plantilla institucional.
+TEMPLATES = {20: "100x20.fsf", 30: "150x30.fsf"}
+
+TEMPLATE_TR = 2.0
+
+
+def design_for(nvols: int, tr: float) -> dict:
+    """Diseño institucional para una serie, o {'error': motivo} si no corresponde a ninguno."""
+    if nvols not in DESIGN_BY_NVOLS:
+        return {"error": f"{nvols} volúmenes: no corresponde a 100x20 (100 o 60 vol.) ni a 150x30 (150 vol.)"}
+    if abs(float(tr) - TEMPLATE_TR) > 0.01:
+        return {"error": f"TR de {tr:g} s: las plantillas son de {TEMPLATE_TR:g} s"}
+    blocks, secs = DESIGN_BY_NVOLS[nvols]
+    npts = blocks * secs / TEMPLATE_TR
+    assert npts == nvols
+    return {"numBlocks": blocks, "blockSeconds": secs, "npts": nvols, "tr": TEMPLATE_TR,
+            "template": TEMPLATES[secs]}
+
+
+def build_fsf(template_text: str, design: dict, code: str) -> str:
+    """Mismo resultado que FsfGen.buildFsf() con la plantilla exacta (paradigm_hp no cambia)."""
+    if code not in TASK_CODES:
+        raise ValueError(f"Código de tarea desconocido: {code}")
+    t = template_text
+    t = set_field(t, "fmri(tr)", f"{design['tr']:.6f}")
+    t = set_field(t, "fmri(npts)", str(design["npts"]))
+    t = set_field(t, "fmri(ndelete)", "0")
+    t = set_field(t, "fmri(off1)", str(design["blockSeconds"]))
+    t = set_field(t, "fmri(on1)", str(design["blockSeconds"]))
+    t = set_field(t, "fmri(phase1)", "0")  # empieza en reposo
+    t = set_field(t, "fmri(stop1)", "-1")
+    t = set_field(t, "fmri(outputdir)", q(code))
+    t = set_field(t, "feat_files(1)", q("RUTA_AL_BOLD_4D"))
+    return t
+
+
+def fsf_for(fsf_dir: Path, design: dict, code: str) -> str:
+    text = build_fsf((fsf_dir / design["template"]).read_text(encoding="utf-8"), design, code)
+    check_against_templates(text, fsf_dir)
+    return text
 
 
 def finalize(text: str, *, bold_path: str, outputdir: str, total_voxels: int, confounds_path: str | None) -> str:

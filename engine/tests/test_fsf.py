@@ -76,3 +76,47 @@ def test_generated_values_are_accepted():
     t = fsf.set_field(t, "feat_files(1)", '"RUTA_AL_BOLD_4D"')
     t = fsf.set_field(t, "fmri(paradigm_hp)", "72")
     assert fsf.check_against_templates(t, FSF_DIR) == "100x20.fsf"
+
+
+# ---- diseño automático: debe dar exactamente lo mismo que docs/js/fsf.js ----------------------
+
+import json
+import shutil
+import subprocess
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.parametrize("nvols,tpl,blocks", [(100, "100x20.fsf", 10), (150, "150x30.fsf", 10), (60, "100x20.fsf", 6)])
+def test_design_for_standard_series(nvols, tpl, blocks):
+    d = fsf.design_for(nvols, 2.0)
+    assert d["template"] == tpl and d["numBlocks"] == blocks and d["npts"] == nvols
+    text = fsf.fsf_for(FSF_DIR, d, "LH")
+    assert fsf.check_against_templates(text, FSF_DIR) == tpl
+    base = fsf.parse_fields(template(tpl))
+    got = fsf.parse_fields(text)
+    changed = {k for k in base if base[k] != got[k]}
+    expected = {"fmri(outputdir)", "feat_files(1)"} | ({"fmri(npts)"} if nvols == 60 else set())
+    assert changed == expected
+
+
+def test_design_for_rejects_other_series():
+    assert "error" in fsf.design_for(98, 2.0)
+    assert "error" in fsf.design_for(100, 2.5)
+    with pytest.raises(ValueError):
+        fsf.build_fsf(template(), fsf.design_for(100, 2.0), "ROSTROS")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="sin node")
+@pytest.mark.parametrize("code,task,hand,nvols", [("MOTOR_IZQ", "muni", "izq", 100), ("LVV", "lvv", None, 150),
+                                                  ("MEV", "mev", None, 60)])
+def test_python_matches_js(code, task, hand, nvols):
+    blocks, secs = fsf.DESIGN_BY_NVOLS[nvols]
+    js = (
+        "const F=require(process.argv[1]);const fs=require('fs');"
+        f"const d=F.computeDesign({{taskId:'{task}',hand:{json.dumps(hand)},numBlocks:{blocks},blockSeconds:{secs},tr:2}});"
+        "process.stdout.write(F.buildFsf(fs.readFileSync(process.argv[2]+'/'+d.template.file,'utf8'),d));"
+    )
+    out = subprocess.run(["node", "-e", js, str(REPO / "docs" / "js" / "fsf.js"), str(FSF_DIR)],
+                         capture_output=True, text=True, check=True).stdout
+    assert fsf.fsf_for(FSF_DIR, fsf.design_for(nvols, 2.0), code) == out

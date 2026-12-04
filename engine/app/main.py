@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path, PurePosixPath
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -15,7 +16,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
-from . import pipeline, studies
+from . import pipeline, registro, studies, watch
+from .fsf import TASK_CODES, design_for
 from .config import VERSION, settings
 
 ALLOWED_ORIGIN_RE = r"^(https://fiatimago\.github\.io|http://localhost(:\d+)?|http://127\.0\.0\.1(:\d+)?)$"
@@ -25,6 +27,7 @@ _origin_rx = re.compile(ALLOWED_ORIGIN_RE)
 async def lifespan(_app):
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     pipeline.start_worker()
+    watch.start_thread()
     yield
 
 
@@ -32,7 +35,7 @@ app = FastAPI(title="fMRI Copilot — motor local", version=VERSION, docs_url=No
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=ALLOWED_ORIGIN_RE,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
     max_age=600,
 )
@@ -110,7 +113,15 @@ def _get(sid: str) -> dict:
 
 @app.get("/studies/{sid}")
 def get_study(sid: str):
-    return _get(sid)
+    meta = _get(sid)
+    cur = pipeline.current_job()
+    meta["live"] = {
+        "watch": watch.status(sid),
+        "queue": pipeline.queued_for(sid),
+        "current": cur if cur and cur["sid"] == sid else None,
+        "now": time.time(),
+    }
+    return meta
 
 
 def _safe_rel(rel: str) -> Path:
@@ -123,9 +134,7 @@ def _safe_rel(rel: str) -> Path:
 
 @app.post("/studies/{sid}/files")
 async def upload_files(sid: str, files: list[UploadFile] = File(...), paths: list[str] = Form(default=[])):
-    meta = _get(sid)
-    if meta["status"] in ("procesando", "en_cola"):
-        raise HTTPException(409, "El estudio se está procesando")
+    _get(sid)
     base = studies.study_dir(sid) / "input"
     saved = 0
     for i, up in enumerate(files):
@@ -146,46 +155,143 @@ def _to_wsl_path(p: str) -> Path:
     return Path(os.path.expanduser(p))
 
 
-@app.post("/studies/{sid}/sources")
-async def add_source(sid: str, request: Request):
-    """Usa una carpeta que ya está en el equipo (no copia nada; se lee en su lugar)."""
-    meta = _get(sid)
-    if meta["status"] in ("procesando", "en_cola"):
-        raise HTTPException(409, "El estudio se está procesando")
+def _folder(raw: str) -> Path:
+    path = _to_wsl_path(raw)
+    if not raw.strip() or not path.is_absolute():
+        raise HTTPException(400, "Escribe la ruta completa de la carpeta")
+    if not path.is_dir():
+        raise HTTPException(400, f"No existe la carpeta {path}")
+    data = settings.data_dir.resolve()
+    if path.resolve() == data or data in path.resolve().parents:
+        raise HTTPException(400, "Esa carpeta es del motor; usa la carpeta de exportación")
+    return path
+
+
+@app.post("/studies/{sid}/watch")
+async def start_watch(sid: str, request: Request):
+    """Vigila la carpeta de exportación (no copia nada hasta que una serie termina de llegar)."""
+    _get(sid)
     body = await request.json()
-    path = _to_wsl_path(str(body.get("path", "")))
-    if not path.exists():
-        raise HTTPException(400, f"No existe la ruta {path}")
+    path = _folder(str(body.get("path", "")))
+    w = watch.start(sid, path)
+    await asyncio.to_thread(watch.poll, sid)
+    return {"watch": w}
 
-    def add(m):
-        if str(path) not in m["sources"]:
-            m["sources"].append(str(path))
 
-    meta = studies.mutate(sid, add)
-    return {"sources": meta["sources"]}
+@app.delete("/studies/{sid}/watch")
+def stop_watch(sid: str):
+    _get(sid)
+    watch.stop(sid)
+    return {"watch": studies.load(sid).get("watch")}
 
 
 @app.post("/studies/{sid}/scan")
-def scan(sid: str):
+async def scan(sid: str):
+    """Después de una subida: toma lo que llegó sin esperar el tiempo de calma."""
+    _get(sid)
+    n = await asyncio.to_thread(watch.poll, sid, True)
+    return {"series": n}
+
+
+RUNNING = ("llegando", "convirtiendo", "feat", "alineando", "preparando")
+
+
+def _series(meta: dict, series_id: str) -> dict:
+    try:
+        return pipeline.find_series(meta, series_id)
+    except KeyError:
+        raise HTTPException(404, "Serie no encontrada")
+
+
+@app.patch("/studies/{sid}/series/{series_id}")
+async def edit_series(sid: str, series_id: str, request: Request):
+    """Cambia la tarea de una serie o la marca como la válida de su tarea."""
     meta = _get(sid)
-    if meta["status"] in ("procesando", "en_cola"):
-        raise HTTPException(409, "El estudio ya está en proceso")
-    pipeline.enqueue(sid, "scan")
+    s = _series(meta, series_id)
+    body = await request.json()
+    if s.get("status") in RUNNING:
+        raise HTTPException(409, "La serie se está procesando")
+    rerun = None
+    if "code" in body:
+        code = body["code"]
+        if code not in TASK_CODES:
+            raise HTTPException(422, "Tarea desconocida")
+        if s.get("kind") not in pipeline.BOLD_KINDS:
+            raise HTTPException(422, "Solo las BOLD tienen tarea")
+        design = design_for(s["nvols"], s["tr"])
+        changed = code != s.get("code")
+
+        def fn(m):
+            ser = pipeline.find_series(m, series_id)
+            ser.update(code=code, code_manual=code, design=design)
+            if design.get("error"):
+                ser.update(status="pendiente", note=design["error"])
+            elif changed or ser.get("status") in ("pendiente", "error", "cancelada"):
+                ser.update(status="en_cola", note=None, error=None, result=None)
+            pipeline.recompute_validity(m)
+
+        meta = studies.mutate(sid, fn)
+        s = pipeline.find_series(meta, series_id)
+        if s["status"] == "en_cola":
+            rerun = "feat"
+    if body.get("valid") is True:
+        if s.get("valid") is None:
+            raise HTTPException(422, "Esta serie no compite con otra")
+        key = "T1" if s.get("kind") == "anat" else s.get("code")
+
+        def fn(m):
+            m.setdefault("valid_choice", {})[key] = series_id
+            pipeline.recompute_validity(m)
+
+        meta = studies.mutate(sid, fn)
+        t1 = meta.get("t1") or {}
+        if key == "T1" and t1.get("series") != series_id:
+            rerun = "t1"
+    if rerun:
+        pipeline.enqueue(sid, rerun, series_id)
+    studies.emit(sid, "series", id=series_id)
+    return pipeline.find_series(studies.load(sid), series_id)
+
+
+@app.post("/studies/{sid}/series/{series_id}/process")
+def process_series(sid: str, series_id: str):
+    """Vuelve a procesar una serie (después de un error o una cancelación)."""
+    meta = _get(sid)
+    s = _series(meta, series_id)
+    if s.get("status") in RUNNING:
+        raise HTTPException(409, "La serie se está procesando")
+    if not s.get("kind") or not s.get("path"):
+        pipeline.series_arrived(sid, series_id)
+    elif s["kind"] == "anat":
+        if not s.get("valid"):
+            pipeline.set_series(sid, series_id, status="lista", error=None)  # solo se prepara la T1 válida
+            return {"queued": False}
+        pipeline.set_series(sid, series_id, status="en_cola", error=None)
+        pipeline.enqueue(sid, "t1", series_id)
+    elif s["kind"] in pipeline.BOLD_KINDS:
+        if s.get("note"):
+            raise HTTPException(422, s["note"])
+        pipeline.set_series(sid, series_id, status="en_cola", error=None)
+        pipeline.enqueue(sid, "feat", series_id)
+    else:
+        raise HTTPException(422, "Esta serie no se procesa")
     return {"queued": True}
 
 
-@app.post("/studies/{sid}/run")
-async def run(sid: str, request: Request):
+@app.post("/studies/{sid}/full")
+async def run_full(sid: str, request: Request):
+    """Modo completo (fMRIPrep) con las series válidas."""
     meta = _get(sid)
-    if meta["status"] in ("procesando", "en_cola"):
-        raise HTTPException(409, "El estudio ya está en proceso")
+    if meta.get("status") == "procesando" or any(j["kind"] == "full" for j in pipeline.queued_for(sid)):
+        raise HTTPException(409, "El modo completo ya está en proceso")
     body = await request.json()
     try:
-        tasks = pipeline.validate_run(meta, body)
+        payload = pipeline.validate_full(meta, body)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
-    payload = {"mode": body["mode"], "lesion": bool(body.get("lesion")), "anat": body.get("anat"), "tasks": tasks}
-    pipeline.enqueue(sid, "run", payload)
+    studies.update(sid, status="en_cola", error=None)
+    studies.emit(sid, "status", status="en_cola")
+    pipeline.enqueue(sid, "full", None, payload)
     return {"queued": True}
 
 
@@ -200,6 +306,7 @@ def delete_study(sid: str):
     _get(sid)
     if pipeline.busy_with() == sid:
         raise HTTPException(409, "Cancela el procesamiento antes de borrar el estudio")
+    watch.stop(sid)
     try:
         studies.delete(sid)  # si estaba en cola, el trabajador lo salta al no encontrarlo
     except PermissionError as exc:
@@ -245,11 +352,13 @@ def get_file(sid: str, rel: str):
 
 
 @app.get("/recursos/mni")
-def mni_background():
-    fsldir = os.environ.get("FSLDIR", "")
-    p = Path(fsldir) / "data" / "standard" / "MNI152_T1_2mm_brain.nii.gz"
+def mni_background(res: int = 1):
+    """Fondo del visor: MNI152 de FSL (1 mm se ve más nítido; los mapas están a 2 mm)."""
+    if res not in (1, 2):
+        raise HTTPException(400, "Resolución 1 o 2 mm")
+    p = registro.mni_path(res)
     if not p.is_file():
-        raise HTTPException(404, "No se encontró MNI152_T1_2mm_brain en FSLDIR")
+        raise HTTPException(404, f"No se encontró MNI152_T1_{res}mm_brain en FSLDIR")
     return FileResponse(p)
 
 
