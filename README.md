@@ -77,7 +77,11 @@ Publicada en: **https://fiatimago.github.io/fmri-copilot/**
 - **Modo rápido:** BOLD preprocesada + confounds (`fmri-confounds-extract`) → FEAT. Con BOLD sin preprocesar corre la validación en caliente (FEAT sin confounds).
 - **Modo completo:** DICOM/NIfTI → BIDS → fMRIPrep (paso 8A de la guía) → confounds → FEAT. Con lesión no aplica: la página explica el paso ANTs manual.
 - **Progreso en vivo** por etapa, con tiempos y el registro de comandos; se puede cancelar.
-- **Resultados:** visor NiiVue del mapa `thresh_zstat1`, gráfica de movimiento frente al corte de 1,5 mm, enlace al reporte de FEAT y botón para **borrar el estudio** del equipo.
+- **Avance del estudio:** una franja de 7 pasos (motor, series, T1, plantillas, FEAT, alineación, revisión) dice qué falta y qué hacer. Cada requisito del motor que falta se abre con la explicación y un comando para copiar.
+- **Resultados:** visor propio (`js/visor.js`, en canvas) con tres cortes en convención radiológica, el mapa z de FEAT en jet desde el umbral sobre el MNI, la T1 o la BOLD; umbral, opacidad y "solo clústeres" en vivo, **índice de lateralidad** (LI = (I − D)/(I + D) en MNI) que se recalcula al mover el umbral, y el área de los atlas de FSL bajo el cursor. Además: gráfica de movimiento frente al corte de 1,5 mm, enlace al reporte de FEAT y botón para **borrar el estudio** del equipo.
+- **Paradigma del DICOM:** en los Siemens se lee el paradigma del protocolo (reposo/tarea) y se compara con el diseño de la plantilla; si no coincide, la serie pasa a **Revisar** (solo avisa, FEAT no cambia).
+- **Exportar a DICOM:** por serie, el mapa fusionado sobre la T1 como serie Secondary Capture RGB con la geometría y los datos del estudio de la T1 original, para Horos o el PACS (un `.zip`).
+- **Informe borrador:** un `.txt` con Técnica / Hallazgos / Opinión armado con el control de calidad, el paradigma, el LI y los clústeres con su área de Brodmann; lo que decide el radiólogo queda como `[completar]`.
 
 ---
 
@@ -102,14 +106,14 @@ Intencionalmente simple: **HTML, CSS y JavaScript puro**, sin frameworks ni buil
 | Descarga previa y caché de videos | Cache Storage del navegador (`js/video-cache.js`) |
 | Pantalla del paciente | `BroadcastChannel` entre ventanas del mismo sitio |
 | Reloj de Investigación | Web Worker |
-| Guías | Markdown convertido con [marked](https://marked.js.org/) 12.0.2, vendorizado en `docs/vendor/marked/` |
-| Visor de resultados | [NiiVue](https://github.com/niivue/niivue) 0.69.0, vendorizado en `docs/vendor/niivue/` |
+| Guías | Markdown convertido por `docs/js/markdown.js` (propio, con tests) |
+| Visor de resultados | `docs/js/visor.js` (propio: lee NIfTI con `DecompressionStream` y dibuja en canvas) |
 | Tipografía | Atkinson Hyperlegible Next y Mono (OFL), en `docs/vendor/fonts/` |
 | Generador .fsf | `docs/js/fsf.js` (navegador y Node), con tests en `tests/` |
-| Motor local | Python + FastAPI en `engine/`, corre en WSL Ubuntu con FSL, Docker (fMRIPrep) y el entorno conda `bioimg` |
+| Motor local | Python con la biblioteca estándar (`http.server`) en `engine/`, más `pydicom` para exportar; corre en WSL Ubuntu con FSL, Docker (fMRIPrep) y el entorno conda `bioimg` |
 | Hosting | GitHub Pages |
 
-El sitio no usa CDNs: todo lo de terceros está en `docs/vendor/`, así funciona sin conexión en la sala de control.
+El sitio no usa CDNs ni librerías de terceros: lo único externo son las fuentes en `docs/vendor/fonts/`, así funciona sin conexión en la sala de control.
 
 ---
 
@@ -128,6 +132,9 @@ fmri-copilot/
 │   ├── css/style.css             # Tokens y componentes del tema oscuro
 │   ├── js/
 │   │   ├── icons.js              # Sprite de íconos incrustado (funciona sin servidor)
+│   │   ├── nav.js                # Barra de navegación de todas las páginas
+│   │   ├── markdown.js           # Markdown → HTML para las guías
+│   │   ├── visor.js              # Visor NIfTI (cortes, jet, lateralidad)
 │   │   ├── ui.js                 # Íconos, sellos de estado, avisos (compartido)
 │   │   ├── session.js            # Lógica de Sesión clínica
 │   │   ├── guion.js              # Guion al paciente (lee la guía de entrevista)
@@ -148,19 +155,19 @@ fmri-copilot/
 │   │   ├── *.md                  # Contenido de cada guía
 │   │   └── img/                  # Imágenes de las guías
 │   ├── assets/                   # logo y favicon
-│   ├── vendor/                   # marked, NiiVue y fuentes (sin CDN)
+│   ├── vendor/fonts/             # Fuentes (sin CDN)
 │   └── version.json
-├── engine/                       # Motor local (FastAPI, WSL)
-│   ├── app/                      # API, detección de series y pipeline
+├── engine/                       # Motor local (Python, WSL)
+│   ├── app/                      # Servidor (web.py), API (main.py), series, pipeline, exportar e informe
 │   ├── tests/                    # pytest
 │   ├── start.sh / start.bat      # Iniciar el motor
 │   └── .env.example              # Copiar a .env (ignorado) y ajustar rutas
-├── tests/                        # Tests del generador .fsf (node --test tests/)
+├── tests/                        # Tests de .fsf, visor y markdown (node --test tests/)
 ├── .gitignore
 └── README.md
 ```
 
-**Mantenimiento de la barra de navegación:** está duplicada en `index.html`, `nueva-sesion.html`, `investigacion.html`, `procesamiento.html` y `guias.html`. Al cambiar el logo, un enlace o el nombre de la herramienta, hay que actualizar los cinco archivos.
+**Barra de navegación:** la escribe `docs/js/nav.js` en cada página (`<script src="js/nav.js"></script>` donde va la barra). Para cambiar el logo, un enlace o el nombre de la herramienta, se cambia solo ese archivo.
 
 ---
 
@@ -262,7 +269,7 @@ La guía **Procesamiento automático** (en Guías) explica el uso paso a paso y 
 ## Tests
 
 ```bash
-# Generador .fsf (Node 18+)
+# Generador .fsf, visor y markdown (Node 18+)
 node --test tests/
 
 # Motor (en WSL)
