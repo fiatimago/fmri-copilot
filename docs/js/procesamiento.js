@@ -668,34 +668,22 @@
   }
 
   // ------------------------------------------------------------------ visor
-  function zRange(r, mapRel) {
-    const z = r.zstat || {};
-    const max = z.z_max > 2.3 ? z.z_max : 6;
-    return { min: 2.3, max: Math.ceil(max * 10) / 10, map: mapRel };
-  }
+  // Visor propio (js/visor.js): fondo en grises, mapa z en jet desde el umbral, como el visor de WSL2.
+  // "map" son los clústeres significativos de FEAT; "stat" es el z sin umbral (resultados nuevos).
+  const statOf = (r, view) => view.stat || (view.map.startsWith(`${r.feat_dir}/`) ? `${r.feat_dir}/stats/zstat1.nii.gz` : null);
+  const ESPACIO_TXT = { mni: "MNI152 1 mm de FSL", t1: "T1 del paciente", bold: "Imagen funcional (example_func)" };
 
   // Una vista de resultados (en caliente o completo) con su propio visor.
   function ResultsView(hostId, key) {
-    const st = { code: null, pick: {}, space: "mni", nv: null, loaded: null, sig: null, thr: {}, result: null };
-
-    function dropViewer() {
-      if (st.nv) {
-        try {
-          const ext = st.nv.gl && st.nv.gl.getExtension("WEBGL_lose_context");
-          if (ext) ext.loseContext();
-        } catch (e) { /* nada */ }
-      }
-      st.nv = null;
-      st.loaded = null;
-    }
+    const st = { code: null, pick: {}, space: "mni", viewer: null, loaded: null, sig: null, thr: {}, result: null,
+      opacity: 0.85, clus: true, vmax: 6, li: null, opt: null };
 
     function reset() {
-      dropViewer();
-      Object.assign(st, { code: null, pick: {}, sig: null, thr: {}, result: null });
+      Object.assign(st, { code: null, pick: {}, sig: null, thr: {}, result: null, viewer: null, loaded: null, li: null, opt: null });
       $(hostId).innerHTML = "";
     }
 
-    // groups: [{ code, options: [{ id, label, result, valid }] }]
+    // groups: [{ code, options: [{ id, label, result, valid, serie }] }]
     function render(groups) {
       const host = $(hostId);
       if (!groups.length) {
@@ -710,6 +698,7 @@
       const views = r.views || {};
       const space = views[st.space] ? st.space : ESPACIOS.map(([k]) => k).find((k) => views[k]);
       st.result = r;
+      st.opt = opt;
 
       const tabs = `<div class="tabs" role="tablist" aria-label="Tareas">
         ${groups.map((x) => {
@@ -722,7 +711,8 @@
 
       // Solo se redibuja el panel si cambia lo que muestra; así no se corta el arrastre del umbral ni el visor
       // cada vez que termina otra serie (las pestañas se actualizan aparte).
-      const sig = JSON.stringify([st.code, opt.id, r.verdict, Object.keys(views), views[space] && views[space].map, r.peaks && r.peaks.length, r.align_error, g.options.length]);
+      const sig = JSON.stringify([st.code, opt.id, r.verdict, views, r.peaks && r.peaks.length, r.align_error,
+        g.options.length, r.paradigm && r.paradigm.match, r.export, opt.estado]);
       if (sig === st.sig) {
         host.querySelector(".tabs").outerHTML = tabs;
         return;
@@ -741,8 +731,8 @@
             ${ok ? "" : `disabled title="${k === "bold" ? "" : "Se alinea cuando llega la T1"}"`}>${l}</button>`;
         }).join("")}
       </div>`;
-      const thr = st.thr[st.code] || 2.3;
-      const zr = zRange(r);
+      const zt = r.z_thresh || 2.3;
+      const thr = st.thr[st.code] || zt;
       const checks = (r.checks || [])
         .map((c) => `<li data-estado="${c.state}">
             <span class="ind-icono" aria-hidden="true">${UI.icon(c.state === "ok" ? "check" : "alert")}</span>
@@ -753,8 +743,12 @@
         .join("");
       const peaks = (r.peaks || []).filter((p) => p.mni);
       const picos = peaks.length ? `<h4 class="sub-titulo">Clústeres</h4><ol class="picos">${peaks.map(clusterItem).join("")}</ol>` : "";
+      const viejo = opt.serie && views.t1 && !views.t1.stat && !r.align_error;
+      const realinear = viejo
+        ? `<p class="hint visor-aviso">${UI.icon("alert")} Este resultado es de antes del umbral libre: en MNI y T1 solo se ven los clústeres de FEAT.
+            <button type="button" class="btn-ghost btn-sm" data-realinear="${esc(opt.serie)}">${UI.icon("refresh")} Volver a alinear</button></p>`
+        : "";
 
-      dropViewer();
       host.innerHTML = `${tabs}
         <div class="res" role="tabpanel">
           <div class="res-head">
@@ -762,21 +756,33 @@
             <span class="res-motivo">${esc(r.reason || "")}</span>
             <span class="res-serie">${picker}</span>
           </div>
+          ${paradigmNote(r.paradigm)}
           <div class="visor-barra">
             ${espacio}
             <span class="hint visor-estado" id="${key}-estado"></span>
-            <label class="umbral" title="Umbral z: sube para dejar solo la activación más fuerte">
-              <span class="ley-z">z</span>
-              <input type="range" id="${key}-umbral" min="2.3" max="${zr.max}" step="0.1" value="${thr}" aria-label="Umbral z">
-              <span class="umbral-escala"><span id="${key}-thr">${num(thr, 1)}</span><span class="ley-barra"></span><span>${num(zr.max, 1)}</span></span>
-            </label>
           </div>
-          <div class="visor">
-            <canvas id="${key}-canvas" aria-label="Mapa z de ${esc(st.code)}, convención radiológica"></canvas>
-            <span class="rl" style="left:0.4%">R</span><span class="rl" style="left:31.2%">L</span>
-            <span class="rl" style="left:33.7%">R</span><span class="rl" style="left:64.5%">L</span>
+          <div class="visor-cuerpo">
+            <div id="${key}-visor" aria-label="Mapa z de ${esc(st.code)}, convención radiológica"></div>
+            <div class="visor-panel">
+              <label class="ctl" for="${key}-umbral"><span>Umbral <i>z</i></span><b id="${key}-thr">${num(thr, 1)}</b></label>
+              <input type="range" id="${key}-umbral" min="1.5" max="${Math.max(thr + 1, 8)}" step="0.1" value="${thr}">
+              <div class="barra-color"><i style="background:${Visor.JET_CSS}"></i>
+                <span><b id="${key}-cmin">${num(thr, 1)}</b><b id="${key}-cmax">—</b></span></div>
+              <label class="ctl" for="${key}-opac"><span>Opacidad</span><b id="${key}-opv">${num(st.opacity, 2)}</b></label>
+              <input type="range" id="${key}-opac" min="0.1" max="1" step="0.05" value="${st.opacity}">
+              <label class="chk"><input type="checkbox" id="${key}-clus" ${st.clus ? "checked" : ""}>
+                <span>Solo clústeres significativos de FEAT <span class="hint">(z &gt; ${num(zt, 1)})</span></span></label>
+              <div class="li-caja" title="LI = (I − D) / (I + D) con los vóxeles sobre el umbral, en el MNI. +1 = todo a la izquierda.">
+                <span class="li-tit">Lateralidad (LI)</span>
+                <strong class="li-num" id="${key}-li">—</strong>
+                <span class="hint" id="${key}-li-txt"></span>
+                <div class="li-barra"><s></s><i id="${key}-lim"></i></div>
+                <div class="li-ejes"><span>der.</span><span>izq.</span></div>
+              </div>
+              <p class="visor-cursor" id="${key}-cursor" aria-live="polite"></p>
+            </div>
           </div>
-          <p class="visor-cursor" id="${key}-cursor" aria-live="polite">${views.mni ? "Pasa el cursor sobre el mapa en Atlas MNI para ver el área." : ""}</p>
+          ${realinear}
           ${r.align_error ? `<p class="hint">${UI.icon("alert")} ${esc(r.align_error)}</p>` : ""}
           <div class="res-graficos">
             <figure><figcaption>Movimiento</figcaption>${motionChart(r)}</figure>
@@ -788,77 +794,115 @@
               <div class="fila-acciones res-enlaces">
                 <a class="btn-ghost btn-sm" href="${fileUrl(r.report)}" target="_blank" rel="noopener">${UI.icon("external")} Reporte de FEAT</a>
                 <a class="btn-ghost btn-sm" href="${fileUrl(r.feat_dir + "/thresh_zstat1.nii.gz")}" download>${UI.icon("download")} thresh_zstat1</a>
+                ${exportButtons(r, opt)}
               </div>
             </div>
           </div>
         </div>`;
       wireCharts(host);
+      st.loaded = null;
+      st.viewer = Visor.create($(`${key}-visor`), {
+        onHover: (mm, info) => (mm ? readCursor(mm, info) : readCursor(st.cursor, st.cursorInfo)),
+        onCursor: (mm, info) => {
+          st.cursor = mm;
+          st.cursorInfo = info;
+          readCursor(mm, info);
+        },
+      });
+      st.viewer.set({ thr, opacity: st.opacity, soloClusteres: st.clus });
       showMap(r, space);
     }
 
     async function showMap(r, space) {
       const view = (r.views || {})[space];
       const status = $(`${key}-estado`);
-      if (!view) return;
-      const loadKey = `${view.bg}|${view.map}`;
+      if (!view || !st.viewer) return;
+      const statRel = statOf(r, view);
+      const loadKey = `${view.bg}|${view.map}|${statRel}`;
       if (st.loaded === loadKey) return;
       st.loaded = loadKey;
-      for (let n = 0; n < 50 && !window.niivue; n++) await new Promise((res) => setTimeout(res, 100));
-      if (!window.niivue) {
-        status.textContent = "No se pudo cargar el visor.";
-        return;
-      }
+      status.textContent = "Cargando…";
       try {
-        if (!st.nv) {
-          // Convención radiológica (derecha del paciente a la izquierda), como el reporte de FEAT; las letras
-          // R/L van en HTML encima de los cortes axial y coronal. Los tres cortes del mismo tamaño.
-          st.nv = new niivue.Niivue({ backColor: [0, 0, 0, 1], show3Dcrosshair: false, isColorbar: false,
-            crosshairColor: [0.49, 0.78, 0.85, 1], crosshairWidth: 1, isOrientCube: false,
-            isRadiologicalConvention: true, multiplanarEqualSize: true, isOrientationTextVisible: false });
-          await st.nv.attachTo(`${key}-canvas`);
-          const cv = $(`${key}-canvas`);
-          let pending = null;
-          cv.addEventListener("mousemove", (e) => {
-            pending = [e.offsetX, e.offsetY];
-            if (!st.hoverRaf) st.hoverRaf = requestAnimationFrame(() => { st.hoverRaf = 0; readCursor(pending); });
-          });
-          st.nv.setSliceType(st.nv.sliceTypeMultiplanar);
-          st.nv.setMultiplanarLayout(3); // fila: axial, coronal y sagital lado a lado
-        }
-        const zr = zRange(r);
-        const thr = st.thr[st.code] || 2.3;
-        const bg = view.bg === "mni" ? { url: `${MOTOR}/recursos/mni?res=1`, name: "MNI152_T1_1mm_brain.nii.gz" } : { url: fileUrl(view.bg), name: view.bg.split("/").pop() };
-        status.textContent = "Cargando…";
-        await st.nv.loadVolumes([
-          { ...bg, colormap: "gray" },
-          { url: fileUrl(view.map), name: view.map.split("/").pop(), colormap: "warm", cal_min: thr, cal_max: zr.max, opacity: 0.9 },
+        const bgUrl = view.bg === "mni" ? `${MOTOR}/recursos/mni?res=1` : fileUrl(view.bg);
+        const [bg, mask, stat] = await Promise.all([
+          Nifti.load(bgUrl),
+          Nifti.load(fileUrl(view.map)),
+          statRel ? Nifti.load(fileUrl(statRel)).catch(() => null) : null,
         ]);
         if (st.loaded !== loadKey) return; // cambió mientras cargaba
-        status.textContent = { mni: "MNI152 1 mm de FSL", t1: "T1 del paciente", bold: "Imagen funcional (example_func)" }[space];
+        const zt = r.z_thresh || 2.3;
+        st.vmax = Visor.statMax(stat || mask, zt);
+        const range = $(`${key}-umbral`);
+        range.max = String(Math.ceil(st.vmax * 10) / 10);
+        $(`${key}-cmax`).textContent = num(st.vmax, 1);
+        const clus = $(`${key}-clus`);
+        clus.disabled = !stat;
+        clus.closest(".chk").title = stat ? "" : "Este resultado solo trae los clústeres de FEAT";
+        st.viewer.setVolumes({ bg, stat, mask });
+        st.viewer.set({ vmax: st.vmax });
+        status.textContent = ESPACIO_TXT[space];
+        updateLI();
       } catch (err) {
         status.textContent = `No se pudo mostrar: ${err.message}`;
         st.loaded = null;
       }
     }
 
-    // Área bajo el cursor en el MNI con los atlas de etiquetas de FSL (se cargan una vez, en el navegador).
-    async function readCursor([px, py]) {
+    // LI sobre el MNI (x < 0 = izquierda), con el mismo umbral y la misma casilla de clústeres que el visor.
+    async function updateLI() {
+      const r = st.result;
+      const out = $(`${key}-li`);
+      if (!r || !out) return;
+      const mni = (r.views || {}).mni;
+      const txt = $(`${key}-li-txt`);
+      if (!mni) {
+        out.textContent = "—";
+        txt.textContent = "se calcula sobre el MNI: falta alinear con la T1";
+        $(`${key}-lim`).style.left = "-9px";
+        return;
+      }
+      const statRel = statOf(r, mni);
+      const [mask, stat] = await Promise.all([
+        Nifti.load(fileUrl(mni.map)),
+        statRel ? Nifti.load(fileUrl(statRel)).catch(() => null) : null,
+      ]).catch(() => [null, null]);
+      if (st.result !== r || !mask) return;
+      const thr = st.thr[st.code] || r.z_thresh || 2.3;
+      const res = Visor.lateralidad(stat || mask, mask, thr, st.clus || !stat);
+      st.li = res;
+      const li = res && res.li;
+      out.textContent = li == null ? "—" : `${li > 0 ? "+" : ""}${num(li, 2)}`;
+      txt.textContent = li == null
+        ? "menos de 10 vóxeles sobre el umbral"
+        : `${li >= 0.2 ? "izquierda" : li <= -0.2 ? "derecha" : "bilateral"} · ${res.L} izq. / ${res.R} der. vóx.`;
+      $(`${key}-lim`).style.left = li == null ? "-9px" : `calc(${((li + 1) / 2) * 100}% - 1px)`;
+    }
+
+    // Lectura bajo el cursor: coordenadas, z y, sobre el MNI, el área en los atlas de FSL.
+    let hoverSeq = 0;
+    async function readCursor(mm, info) {
       const out = $(`${key}-cursor`);
-      if (!out || !st.nv || st.space !== "mni" || st.nv.volumes.length < 2) return;
-      const dpr = st.nv.uiData.dpr || window.devicePixelRatio || 1;
-      const frac = st.nv.canvasPos2frac([px * dpr, py * dpr]);
-      if (!frac || frac[0] < 0) return;
-      const mm = Array.from(st.nv.frac2mm(frac)).slice(0, 3);
-      const z = valueAt(st.nv.volumes[1], mm);
+      if (!out || !mm) return;
+      const seq = ++hoverSeq;
+      const z = info && info.z ? ` · z ${num(info.z, 1)}` : "";
+      const coords = mm.map((v) => Math.round(v)).join(", ");
+      if (st.space !== "mni") {
+        out.textContent = `${coords} mm${z}`;
+        out.classList.toggle("activo", !!(info && info.activo));
+        return;
+      }
       const where = await Atlas.describe(mm);
-      out.textContent = `MNI (${mm.map((v) => Math.round(v)).join(", ")})${z > 0 ? ` · z ${num(z, 1)}` : ""}${where ? ` · ${where}` : ""}`;
-      out.classList.toggle("activo", z > 0);
+      if (seq !== hoverSeq) return;
+      out.textContent = `MNI (${coords})${z}${where ? ` · ${where}` : ""}`;
+      out.classList.toggle("activo", !!(info && info.activo));
     }
 
     const host = $(hostId);
-    host.addEventListener("click", (e) => {
+    host.addEventListener("click", async (e) => {
       const tab = e.target.closest("[data-tab]");
       const esp = e.target.closest("[data-espacio]");
+      const re = e.target.closest("[data-realinear]");
+      const ex = e.target.closest("[data-exportar]");
       if (tab) {
         st.code = tab.dataset.tab;
         st.sig = null;
@@ -870,6 +914,24 @@
         st.space = esp.dataset.espacio;
         UI.setPressed(host.querySelectorAll("[data-espacio]"), esp);
         showMap(st.result, st.space);
+      }
+      try {
+        if (re) {
+          re.disabled = true;
+          await api(`/studies/${study.id}/series/${re.dataset.realinear}/realign`, { method: "POST" });
+          UI.toast("Alineando de nuevo. El visor se actualiza al terminar.");
+          refresh();
+        }
+        if (ex) {
+          ex.disabled = true;
+          await api(`/studies/${study.id}/series/${ex.dataset.exportar}/export`, { method: "POST" });
+          UI.toast("Exportando a DICOM. El botón de descarga aparece al terminar.");
+          refresh();
+        }
+      } catch (err) {
+        UI.toast(err.message);
+        if (re) re.disabled = false;
+        if (ex) ex.disabled = false;
       }
     });
     host.addEventListener("keydown", (e) => {
@@ -887,32 +949,58 @@
         st.sig = null;
         renderResults();
       }
+      if (e.target.id === `${key}-clus` && st.viewer) {
+        st.clus = e.target.checked;
+        st.viewer.set({ soloClusteres: st.clus });
+        updateLI();
+      }
     });
+    let liTimer = 0;
     host.addEventListener("input", (e) => {
-      if (e.target.id !== `${key}-umbral` || !st.nv || st.nv.volumes.length < 2) return;
-      const v = Number(e.target.value);
-      st.thr[st.code] = v;
-      $(`${key}-thr`).textContent = num(v, 1);
-      st.nv.volumes[1].cal_min = v;
-      st.nv.updateGLVolume();
+      if (!st.viewer) return;
+      if (e.target.id === `${key}-umbral`) {
+        const v = Number(e.target.value);
+        st.thr[st.code] = v;
+        $(`${key}-thr`).textContent = num(v, 1);
+        $(`${key}-cmin`).textContent = num(v, 1);
+        st.viewer.set({ thr: v, vmax: Math.max(st.vmax, v + 0.5) });
+        clearTimeout(liTimer);
+        liTimer = setTimeout(updateLI, 60);
+      }
+      if (e.target.id === `${key}-opac`) {
+        st.opacity = Number(e.target.value);
+        $(`${key}-opv`).textContent = num(st.opacity, 2);
+        st.viewer.set({ opacity: st.opacity });
+      }
     });
 
     return { render, reset };
   }
 
+  // Aviso si el patrón reposo/tarea que guardó el resonador (DICOM de Siemens) no es el del diseño usado.
+  function paradigmNote(p) {
+    if (!p || p.match !== false) return "";
+    return `<div class="aviso" data-tipo="espera">${UI.icon("alert")}
+      <span>El paradigma del DICOM (${esc(p.dicom_text)}) no coincide con el diseño (${esc(p.design_text)}).
+      FEAT usó el diseño de la plantilla: revisa que la tarea sea la correcta.</span></div>`;
+  }
+
+  // Serie DICOM del mapa fusionado sobre la T1 (para Horos o el PACS). Solo en caliente y con la T1 alineada.
+  function exportButtons(r, opt) {
+    if (!opt.serie) return "";
+    const ex = r.export || {};
+    if (ex.status === "lista" && ex.zip) {
+      return `<a class="btn-ghost btn-sm" href="${fileUrl(ex.zip)}" download>${UI.icon("download")} DICOM (.zip)</a>`;
+    }
+    if (ex.status === "exportando") return `<button type="button" class="btn-ghost btn-sm" disabled>Exportando a DICOM…</button>`;
+    const why = !(r.views || {}).t1 ? "Necesita la T1 alineada" : !r.t1_dicom ? "La T1 no llegó como DICOM" : "";
+    const err = ex.status === "error" ? `<span class="field-error">${esc(ex.error || "No se pudo exportar")}</span>` : "";
+    return `<button type="button" class="btn-ghost btn-sm" data-exportar="${esc(opt.serie)}" ${why ? `disabled title="${why}"` : ""}>
+      ${UI.icon("upload")} Exportar a DICOM</button>${err}`;
+  }
+
   // Nombre de la serie sin el prefijo de la secuencia (ep2d_bold_motor_mano_derecha → motor_mano_derecha).
   const shortName = (d) => (d || "").replace(/^((ep2d|bold|fmri|epi|func)[_ ]+)+/i, "");
-
-  function valueAt(vol, mm) {
-    try {
-      const v = vol.mm2vox(mm);
-      const d = vol.hdr.dims;
-      if (v.some((x, i) => x < 0 || x >= d[i + 1])) return 0;
-      return vol.getValue(v[0], v[1], v[2]) || 0;
-    } catch {
-      return 0;
-    }
-  }
 
   // Atlas de etiquetas de FSL servidos por el motor (Harvard-Oxford, Talairach, Juelich, cerebelo).
   const Atlas = (() => {
@@ -923,10 +1011,7 @@
       if (!loading) {
         loading = Promise.all(names.map(async (n) => {
           try {
-            const [img, labels] = await Promise.all([
-              niivue.NVImage.loadFromUrl({ url: `${MOTOR}/recursos/atlas/${n}`, name: `${n}.nii.gz` }),
-              api(`/recursos/atlas/${n}/etiquetas`),
-            ]);
+            const [img, labels] = await Promise.all([Nifti.load(`${MOTOR}/recursos/atlas/${n}`), api(`/recursos/atlas/${n}/etiquetas`)]);
             imgs[n] = { img, labels };
           } catch {
             /* sin ese atlas: se muestra lo que haya */
@@ -938,7 +1023,7 @@
     const label = (n, mm) => {
       const a = imgs[n];
       if (!a) return null;
-      const v = Math.round(valueAt(a.img, mm));
+      const v = Math.round(Nifti.valueAt(a.img, mm));
       return v > 0 ? a.labels[v] || null : null;
     };
     async function describe(mm) {
@@ -993,7 +1078,7 @@
       .filter((s) => s.result && s.status !== "feat")
       .sort(byNumber)
       .map((s) => ({ code: s.id, title: `${s.id} · ${shortName(s.description) || s.result.code}`,
-        options: [{ id: s.id, label: s.description || s.id, result: s.result, valid: true }] }));
+        options: [{ id: s.id, label: s.description || s.id, result: s.result, valid: true, serie: s.id, estado: s.status }] }));
     $("sec-resultados").hidden = !list.length;
     hot.render(list);
     renderFullResults();

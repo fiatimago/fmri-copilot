@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 from . import fsf as fsfmod
-from . import qc, registro, studies
+from . import lateralidad, qc, registro, studies
 from .config import settings
 from .nifti import is_nifti, read_header
 from .series import _bids_key, classify_nifti, guess_code, task_label
@@ -494,20 +494,35 @@ def fmriprep_motion(tsv: str | None) -> dict | None:
     return {"fd": fd, "fd_mean": round(sum(fd) / len(fd), 3) if fd else 0, "fd_max": max(fd) if fd else 0}
 
 
+def feat_z_thresh(feat_dir: Path) -> float:
+    """Umbral z de los clústeres con que corrió FEAT (fmri(z_thresh) del design.fsf; 2,3 en las plantillas)."""
+    try:
+        val = fsfmod.get_field((feat_dir / "design.fsf").read_text(encoding="utf-8", errors="replace"), "fmri(z_thresh)")
+        return float(val) if val else 2.3
+    except (OSError, ValueError):
+        return 2.3
+
+
 def build_result(sid: str, code: str, design: dict, feat_dir: Path, conf: str | None, in_mni: bool) -> dict:
     d = studies.study_dir(sid)
     rel = str(feat_dir.relative_to(d))
     ev = qc.evaluate(feat_dir, settings.motion_cutoff_mm)
     ev["motion"]["fmriprep"] = fmriprep_motion(conf)
-    views = {"bold": {"bg": f"{rel}/example_func.nii.gz", "map": f"{rel}/thresh_zstat1.nii.gz"}}
+    # map = clústeres significativos de FEAT; stat = z sin umbral (para mover el umbral en el visor).
+    maps = {"map": f"{rel}/thresh_zstat1.nii.gz", "stat": f"{rel}/stats/zstat1.nii.gz"}
+    views = {"bold": {"bg": f"{rel}/example_func.nii.gz", **maps}}
     if in_mni:
-        views = {"mni": {"bg": "mni", "map": f"{rel}/thresh_zstat1.nii.gz"}, **views}
+        views = {"mni": {"bg": "mni", **maps}, **views}
     return {
         "code": code,
         "design": {k: design[k] for k in ("numBlocks", "blockSeconds", "tr", "npts", "template")},
         "feat_dir": rel,
         "report": f"{rel}/report.html",
+        "z_thresh": feat_z_thresh(feat_dir),
         "zstat": zstat_stats(feat_dir / "thresh_zstat1.nii.gz"),
+        # Lateralidad: solo cuando el mapa ya está en MNI (si no, se calcula al alinear).
+        "li": lateralidad.from_files(feat_dir / "thresh_zstat1.nii.gz", feat_dir / "stats" / "zstat1.nii.gz",
+                                     feat_z_thresh(feat_dir)) if in_mni else None,
         "confounds": bool(conf),
         "views": views,
         "peaks": [],
@@ -609,12 +624,16 @@ def do_align(sid: str, series_id: str, _payload: dict) -> None:
         ser = find_series(meta, series_id)
         res = ser["result"]
         res["views"] = {
-            "mni": {"bg": "mni", "map": f"{rel}/thresh_MNI.nii.gz"},
-            "t1": {"bg": f"{t1['dir']}/T1.nii.gz", "map": f"{rel}/thresh_T1.nii.gz"},
-            "bold": {"bg": res["views"]["bold"]["bg"], "map": f"{rel}/thresh_bold.nii.gz"},
+            "mni": {"bg": "mni", "map": f"{rel}/thresh_MNI.nii.gz", "stat": f"{rel}/zstat_MNI.nii.gz"},
+            "t1": {"bg": f"{t1['dir']}/T1.nii.gz", "map": f"{rel}/thresh_T1.nii.gz", "stat": f"{rel}/zstat_T1.nii.gz"},
+            "bold": {"bg": res["views"]["bold"]["bg"], "map": f"{rel}/thresh_bold.nii.gz",
+                     "stat": f"{rel}/zstat_bold.nii.gz"},
         }
+        res.setdefault("z_thresh", feat_z_thresh(feat_dir))
         res["peaks"] = peaks
         res["t1_series"] = t1["series"]
+        res["t1_dicom"] = find_series(meta, t1["series"]).get("source") == "dicom"
+        res["li"] = lateralidad.from_files(d / rel / "thresh_MNI.nii.gz", d / rel / "zstat_MNI.nii.gz", res["z_thresh"])
         res.pop("align_error", None)
         ser["status"] = "lista"
 
@@ -678,7 +697,7 @@ def do_full(sid: str, _series: str | None, payload: dict) -> None:
             result = build_result(sid, code, task["design"], feat_dir, conf, in_mni=True)
             result["series"] = task["series"]
             if anat_mni.is_file():
-                result["views"]["t1"] = {"bg": str(anat_mni.relative_to(d)), "map": result["views"]["mni"]["map"]}
+                result["views"]["t1"] = {**result["views"]["mni"], "bg": str(anat_mni.relative_to(d))}
             try:
                 result["peaks"] = registro.peaks(result["clusters"], feat_dir / "thresh_zstat1.nii.gz", None,
                                                 feat_dir / "cluster_mask_zstat1.nii.gz")

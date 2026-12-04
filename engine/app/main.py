@@ -262,6 +262,22 @@ def process_series(sid: str, series_id: str):
     return {"queued": True}
 
 
+@app.post("/studies/{sid}/series/{series_id}/realign")
+def realign_series(sid: str, series_id: str):
+    """Repite solo la alineación posterior a FEAT (por ejemplo, para resultados de antes del umbral libre)."""
+    meta = _get(sid)
+    s = _series(meta, series_id)
+    if s.get("status") in RUNNING:
+        raise HTTPException(409, "La serie se está procesando")
+    if s.get("kind") != "bold" or not s.get("result"):
+        raise HTTPException(422, "Solo se alinean las BOLD que ya pasaron por FEAT")
+    if (meta.get("t1") or {}).get("status") != "lista":
+        raise HTTPException(422, "Falta la T1 preparada")
+    pipeline.set_series(sid, series_id, status="alineando")
+    pipeline.enqueue(sid, "align", series_id)
+    return {"queued": True}
+
+
 @app.post("/studies/{sid}/full")
 async def run_full(sid: str, request: Request):
     """Modo completo (fMRIPrep) con las series válidas."""

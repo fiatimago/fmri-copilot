@@ -60,6 +60,12 @@ def align_script(feat_dir: Path, t1_dir: Path, out: Path) -> str:
         f"fslmaths {o}/thresh_T1 -mas {o}/T1_mask {o}/thresh_T1",
         f"fslmaths {o}/thresh_MNI -mas {mask} {o}/thresh_MNI",
         f"fslmaths {f}/thresh_zstat1 -mas {o}/func_brain {o}/thresh_bold",
+        # El z sin umbral, para mover el umbral en el visor y calcular la lateralidad (no cambia el análisis).
+        f"flirt -in {f}/stats/zstat1 -ref {t}/T1 -applyxfm -init {o}/func2T1.mat -out {o}/zstat_T1",
+        f"flirt -in {f}/stats/zstat1 -ref {mni} -applyxfm -init {o}/func2MNI.mat -out {o}/zstat_MNI",
+        f"fslmaths {o}/zstat_T1 -mas {o}/T1_mask {o}/zstat_T1",
+        f"fslmaths {o}/zstat_MNI -mas {mask} {o}/zstat_MNI",
+        f"fslmaths {f}/stats/zstat1 -mas {o}/func_brain {o}/zstat_bold",
         # Clústeres en MNI para ver qué estructuras cubre cada uno.
         f"( [ ! -f {f}/cluster_mask_zstat1.nii.gz ] || flirt -in {f}/cluster_mask_zstat1 -ref {mni} -applyxfm "
         f"-init {o}/func2MNI.mat -interp nearestneighbour -out {o}/clusters_MNI )",
