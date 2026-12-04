@@ -303,7 +303,7 @@ def _new_entry(series_id: str, g: Group, status: str) -> dict:
         "id": series_id, "key": g.key, "source": g.source, "number": g.number, "description": desc,
         "time": g.time, "folder": f"series/{series_id}_{_safe_name(desc)}", "status": status,
         "kind": _guess_kind(desc), "nfiles": len(g.files), "copied": 0, "code": None, "code_manual": None,
-        "design": None, "valid": None, "result": None, "error": None, "note": None, "arrived": studies.now_iso(),
+        "design": None, "result": None, "error": None, "note": None, "arrived": studies.now_iso(),
     }
 
 

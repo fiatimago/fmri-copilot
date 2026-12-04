@@ -43,7 +43,6 @@ def new_study(label: str) -> dict:
         "status": "nuevo",  # modo completo: nuevo | procesando | terminado | error | cancelado
         "watch": None,      # {"path", "active", "since"}: carpeta de exportación vigilada
         "series": [],       # una entrada por serie, con su estado (ver pipeline.py)
-        "valid_choice": {},  # tarea → serie elegida a mano como válida
         "confounds_files": [],
         "t1": None,
         "run": None,

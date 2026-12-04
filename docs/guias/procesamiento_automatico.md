@@ -5,7 +5,7 @@
 La página **Procesamiento** hace en este equipo, sin pegar comandos, lo mismo que la [Guía de procesamiento fMRI](#procesamiento) y la [Guía de validación](#validacion):
 
 - **En caliente (mientras el paciente está en el equipo):** vigila la carpeta donde exportas las series de syngo.via, separa cada serie, corre FEAT con la plantilla institucional (100x20 o 150x30) y muestra el mapa, el movimiento y si la señal siguió la tarea.
-- **Procesamiento completo:** con las series válidas, BIDS → fMRIPrep (paso 8A) → confounds → FEAT.
+- **Procesamiento completo:** con todas las BOLD procesables, BIDS → fMRIPrep (paso 8A) → confounds → FEAT.
 
 Los datos **no salen del equipo**: el motor corre en Ubuntu (WSL) y solo escucha en `127.0.0.1`.
 
@@ -84,23 +84,25 @@ Las series que ya se procesaron **no se repiten**. Si llega una serie nueva mien
 
 La tabla **Series** muestra cada serie con su estado: *Llegando → En cola → Convirtiendo → FEAT → Alineando → Lista*. Cuando una BOLD está lista, el estado pasa a su veredicto: **Sirve**, **Revisar** o **Repetir**.
 
-- **Tarea:** si el nombre de la serie no dice qué tarea es, la fila pide **elegirla** y procesa en cuanto la eliges. Si la tarea quedó mal, cámbiala: FEAT se vuelve a correr.
-- **Plantilla:** si la serie no tiene 100, 150 o 60 volúmenes, o el TR no es 2 s, la fila lo dice y no se procesa (misma regla de la guía de validación, paso 3.4).
-- **Repeticiones:** si se repite una tarea, la serie **más reciente** queda como **Válida** y la anterior como descartada. Para quedarte con otra, pulsa **Usar esta** en su fila. Las dos quedan procesadas y puedes compararlas en Resultados.
+- **Plantilla:** se elige solo por el número de volúmenes: 100 → 100x20, 150 → 150x30, 60 → 100x20 con 6 bloques. Si la serie tiene otro número de volúmenes, o el TR no es 2 s, la fila lo dice y no se procesa (guía de validación, paso 3.4).
+- **Tipo:** BOLD o Anatómica. La tarea se lee en el nombre de la serie; todas las BOLD se procesan, estén o no en la guía (grasping, finger tapping…). Internamente, la carpeta de FEAT lleva el código de la guía si el nombre lo trae (MOTOR_DER, LH…) o, si no, el nombre de la serie.
+- **Varias series de la misma tarea:** se procesan todas y cada una tiene su pestaña en Resultados. Nada se descarta.
 - **Error o detenida:** pulsa el botón de reintentar de la fila. **Detener** (arriba a la derecha) para lo que esté corriendo de este estudio.
 
 ---
 
 ## Paso 4 — Revisar los resultados
 
-Hay una pestaña por tarea. Si la tarea se repitió, el selector de la derecha cambia entre la serie válida y la descartada.
+Hay una pestaña por serie, con su nombre (por ejemplo, *S07 · motor_mano_derecha* o *S27 · motor_mano_derecha_grasping*).
 
-1. **Visor.** El mapa z umbralizado de FEAT sobre:
+1. **Visor.** Tres cortes del mismo tamaño (axial, coronal y sagital) en **convención radiológica**, como el reporte de FEAT: la **R** (derecha del paciente) queda a la izquierda. El mapa z umbralizado de FEAT se ve sobre:
    - **Atlas MNI**: el MNI152 de FSL;
    - **Anatómica**: la T1 del paciente;
    - **BOLD**: la imagen funcional (disponible apenas termina FEAT, como en la guía de validación).
 
-   Arriba a la derecha están la escala de color y el **umbral**: súbelo para ver solo lo más significativo. Haz clic en el visor para mover el cursor.
+   El mapa se recorta al cerebro (máscara de la T1 o del MNI), así no aparecen manchas por fuera del borde. En la barra de arriba del visor están la escala de color y el **umbral z** (se arrastra): súbelo para dejar solo la activación más fuerte. Haz clic en el visor para mover el cursor.
+
+   Con el fondo **Atlas MNI**, al pasar el cursor por el mapa aparece debajo del visor qué hay en ese punto: coordenadas MNI, z, hemisferio y giro (Harvard-Oxford), área de Brodmann (Talairach) y área de Juelich. Por ejemplo: *MNI (−36, −18, 54) · z 12,3 · Izq. Precentral Gyrus · BA4 (motora primaria) · Juelich: Primary motor cortex BA4a*.
 2. **Movimiento.** Desplazamiento absoluto y relativo de cada volumen (MCFLIRT de FEAT) frente al **límite de 1,5 mm**.
 3. **Seguimiento de la tarea.** La señal del clúster principal frente al modelo de bloques. Las franjas claras son los bloques de activación. Debe subir en cada bloque, igual que la gráfica temporal del reporte de FEAT.
 4. **Indicadores y veredicto:**
@@ -113,7 +115,16 @@ Hay una pestaña por tarea. Si la tarea se repitió, el selector de la derecha c
 | Señal sigue el diseño | Correlación entre la señal del clúster principal y el modelo | r < 0,3 o sin clúster → Revisar |
 | Activación | Clústeres significativos (z > 2,3, p < 0,01) y z máximo | sin clústeres → Revisar |
 
-Debajo aparece la **ubicación de los picos** en MNI según el atlas Harvard-Oxford, para confirmar que la activación está donde se espera para el paradigma (ver la guía de entrevista).
+Debajo aparecen los **clústeres** (los 5 más grandes), para confirmar que la activación está donde se espera para el paradigma (ver la guía de entrevista). De cada uno:
+
+| Dato | Atlas de FSL | Ejemplo |
+|---|---|---|
+| Hemisferio y giro del pico | Harvard-Oxford (cortical, subcortical; cerebelo si aplica) | Izq. · Precentral Gyrus (36 %) |
+| Área de Brodmann y lóbulo | Talairach Daemon | BA4 (motora primaria) · Frontal Lobe |
+| Área citoarquitectónica | Juelich | Primary motor cortex BA4a (45 %) |
+| Qué estructuras cubre el clúster | Harvard-Oxford sobre todo el clúster | cubre: Precentral Gyrus, Postcentral Gyrus |
+
+El porcentaje es la probabilidad del atlas en ese punto. Los atlas de FSL rotulan giros y áreas, no surcos: un pico en el borde entre dos giros suele estar en el surco que los separa (por ejemplo, entre precentral y postcentral, el surco central).
 
 El veredicto es una ayuda, no reemplaza mirar el mapa. Si una tarea sale en **Repetir** o **Revisar**, avisa al radiólogo y al tecnólogo mientras el paciente sigue en el equipo. Si se repite, solo exporta la nueva serie a la misma carpeta.
 
@@ -123,7 +134,7 @@ El veredicto es una ayuda, no reemplaza mirar el mapa. Si una tarea sale en **Re
 
 ## Paso 5 — Procesamiento completo (opcional)
 
-Al final del estudio, **Procesamiento completo** corre fMRIPrep (paso 8A) → confounds → FEAT con la T1 y las BOLD **válidas**. Los resultados se ven igual, en espacio MNI.
+Al final del estudio, **Procesamiento completo** corre fMRIPrep (paso 8A) → confounds → FEAT con la T1 más reciente y todas las BOLD que se pudieron procesar. Si una tarea se repitió, BIDS las numera (`run-01`, `run-02`). Los resultados se ven igual, en espacio MNI.
 
 - **Con lesión** no aplica: la segmentación y el registro ANTs (pasos 5–7 de la guía de procesamiento) son manuales, y fMRIPrep va con el bloque 8B. Después arrastra a la página la BOLD de fMRIPrep con sus confounds.
 - Tarda de 1 a 2 horas. Si el equipo se suspende, fMRIPrep se detiene: desactiva la suspensión mientras procesa.
@@ -170,11 +181,11 @@ El motor sigue la guía; estos cambios son solo los necesarios para correr sin t
 - **FEAT:** se escribe el `.fsf` final a partir de la plantilla institucional, con las rutas reales, y se corre `feat archivo.fsf`, sin la ventana de seguimiento. Solo cambian los campos que cambia la GUI al cargar la BOLD.
 - **Alineación para el visor (no está en la guía):** para ver el mapa sobre la T1 y el MNI, después de FEAT se hace lo mínimo:
   - una vez por estudio: `fslreorient2std`, `robustfov`, `bet` y `flirt` de la T1 al MNI152 de 2 mm (12 grados de libertad);
-  - por tarea: `bet` de `example_func`, `flirt` a la T1 (6 grados de libertad) y `flirt -applyxfm` del mapa `thresh_zstat1` a la T1 y al MNI.
+  - por tarea: `bet` de `example_func`, `flirt` a la T1 (6 grados de libertad) y `flirt -applyxfm` del mapa `thresh_zstat1` a la T1 y al MNI, recortado con `fslmaths -mas` a la máscara de cerebro.
 
   El análisis de FEAT no cambia: corre en el espacio de la BOLD, como en la guía de validación. Es una alineación lineal pensada para revisar en caliente; el resultado clínico sale del procesamiento completo.
-- **Indicadores y veredicto:** se calculan con los archivos que deja FEAT (`mc/`, `design.mat`, `tsplot/`, `cluster_zstat1.txt`). La ubicación de los picos usa `img2stdcoord` y `atlasquery`.
-- **BIDS (modo completo):** en lugar de bidscoin (necesita su ventana), el motor copia la T1 y las BOLD válidas a `bids_output/sub-01/` y escribe en el JSON el nombre de la tarea y el TR. La etiqueta BIDS es el código sin guion bajo (MOTOR_DER → `motorder`). También escribe `dataset_description.json` y el `.bidsignore` del paso 6, y corre el validador BIDS del paso 4: los avisos no lo detienen, los errores sí.
+- **Indicadores y veredicto:** se calculan con los archivos que deja FEAT (`mc/`, `design.mat`, `tsplot/`, `cluster_zstat1.txt`). La ubicación de los clústeres usa `img2stdcoord` y `atlasquery` con Harvard-Oxford, Talairach Daemon, Juelich y el atlas del cerebelo.
+- **BIDS (modo completo):** en lugar de bidscoin (necesita su ventana), el motor copia la T1 y las BOLD a `bids_output/sub-01/` y escribe en el JSON el nombre de la tarea y el TR. La etiqueta BIDS es el código sin guion bajo (MOTOR_DER → `motorder`) o la descripción (grasping → `grasping`); las repetidas llevan `run-01`, `run-02`. También escribe `dataset_description.json` y el `.bidsignore` del paso 6, y corre el validador BIDS del paso 4: los avisos no lo detienen, los errores sí.
 - **Docker:** sin `-ti`, con un nombre para poder cancelar, y con `PYTHONUNBUFFERED=1` para ver el progreso en vivo. Los permisos se devuelven con un contenedor de la misma imagen de fMRIPrep (`chown`) en vez de `sudo chown`.
 
 ---

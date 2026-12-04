@@ -14,16 +14,6 @@
     }
   })();
 
-  // Códigos de FEAT (guía de procesamiento, paso 10.1).
-  const CODES = [
-    ["MOTOR_DER", "Motor mano derecha"],
-    ["MOTOR_IZQ", "Motor mano izquierda"],
-    ["MENV", "Memoria episódica no verbal"],
-    ["MEV", "Memoria episódica verbal"],
-    ["LH", "Lenguaje historia"],
-    ["LVV", "Lenguaje visoverbal"],
-  ];
-  const KIND = { bold: "BOLD", bold_preproc: "BOLD fMRIPrep", anat: "T1", otro: "otra" };
   // Estado de la serie → [sello, texto]
   const ESTADO = {
     llegando: ["espera", "Llegando"],
@@ -470,26 +460,18 @@
       .map((s) => {
         const isBold = s.kind === "bold" || s.kind === "bold_preproc";
         const running = ["convirtiendo", "feat", "alineando", "llegando"].includes(s.status);
-        const tarea = isBold
-          ? `<select class="tarea" data-serie="${esc(s.id)}" data-key="t-${esc(s.id)}" aria-label="Tarea de ${esc(s.id)}" ${running ? "disabled" : ""}>
-              <option value="">Elegir…</option>
-              ${CODES.map(([c, l]) => `<option value="${c}" title="${l}" ${c === s.code ? "selected" : ""}>${c} — ${l}</option>`).join("")}
-            </select>`
-          : `<span class="hint">${s.kind === "anat" ? "Anatómica" : "—"}</span>`;
+        // Solo el tipo: la tarea ya se lee en el nombre de la serie.
+        const tipo = isBold ? "BOLD" : s.kind === "anat" ? "Anatómica" : "—";
         const d = s.design;
         const plantilla = d && d.template ? `<span class="chip">${esc(d.template.replace(".fsf", ""))}</span>` : `<span class="hint">—</span>`;
-        let valida = "";
-        if (s.valid === true) valida = `<span class="valida">${UI.icon("check")} Válida</span>`;
-        else if (s.valid === false) valida = `<button type="button" class="btn-ghost btn-sm" data-valida="${esc(s.id)}" data-key="v-${esc(s.id)}">Usar esta</button>`;
         const vols = s.status === "llegando" ? `<span class="hint">${s.nfiles || 0} arch.</span>` : s.nvols != null ? s.nvols : "—";
-        const cls = [s.valid === false ? "descartada" : "", s.status === "omitida" ? "omitida" : ""].join(" ");
+        const cls = s.status === "omitida" ? "omitida" : "";
         return `<tr data-id="${esc(s.id)}" class="${cls}">
-          <td class="serie-nombre"><strong>${esc(s.id)}</strong> ${esc(s.description || "")}<small>${KIND[s.kind] || ""}${s.time ? ` · ${esc(fmtTime(s.time))}` : ""}</small></td>
+          <td class="serie-nombre"><strong>${esc(s.id)}</strong> ${esc(s.description || "")}${s.time ? `<small>${esc(fmtTime(s.time))}</small>` : ""}</td>
           <td class="num">${vols}</td>
-          <td>${tarea}</td>
+          <td class="${isBold ? "" : "hint"}">${tipo}</td>
           <td>${plantilla}</td>
           <td class="estado">${seriesState(s)}</td>
-          <td>${valida}</td>
         </tr>`;
       })
       .join("");
@@ -504,25 +486,11 @@
     return s.length >= 4 ? `${s.slice(0, 2)}:${s.slice(2, 4)}` : t;
   }
 
-  $("series-body").addEventListener("change", async (e) => {
-    const sel = e.target.closest("select.tarea");
-    if (!sel || !sel.value) return;
-    try {
-      await api(`/studies/${study.id}/series/${sel.dataset.serie}`, { method: "PATCH", body: JSON.stringify({ code: sel.value }) });
-      refresh();
-    } catch (err) {
-      UI.toast(err.message);
-      refresh();
-    }
-  });
-
   $("series-body").addEventListener("click", async (e) => {
-    const v = e.target.closest("[data-valida]");
     const r = e.target.closest("[data-reintentar]");
     try {
-      if (v) await api(`/studies/${study.id}/series/${v.dataset.valida}`, { method: "PATCH", body: JSON.stringify({ valid: true }) });
       if (r) await api(`/studies/${study.id}/series/${r.dataset.reintentar}/process`, { method: "POST" });
-      if (v || r) refresh();
+      if (r) refresh();
     } catch (err) {
       UI.toast(err.message);
     }
@@ -748,11 +716,13 @@
           const vo = x.options.find((o) => o.id === st.pick[x.code]) || x.options.find((o) => o.valid) || x.options[0];
           const v = vo.result.verdict;
           return `<button type="button" role="tab" class="tab" data-tab="${esc(x.code)}" aria-selected="${x.code === st.code}"
-            tabindex="${x.code === st.code ? 0 : -1}"><span class="punto" data-estado="${v ? VEREDICTO[v][0] : "apagado"}"></span>${esc(x.code)}</button>`;
+            tabindex="${x.code === st.code ? 0 : -1}"><span class="punto" data-estado="${v ? VEREDICTO[v][0] : "apagado"}"></span>${esc(x.title || x.code)}</button>`;
         }).join("")}
       </div>`;
 
-      const sig = JSON.stringify([st.code, opt.id, r.verdict, Object.keys(views), r.peaks && r.peaks.length, r.align_error, groups.map((x) => x.options.length)]);
+      // Solo se redibuja el panel si cambia lo que muestra; así no se corta el arrastre del umbral ni el visor
+      // cada vez que termina otra serie (las pestañas se actualizan aparte).
+      const sig = JSON.stringify([st.code, opt.id, r.verdict, Object.keys(views), views[space] && views[space].map, r.peaks && r.peaks.length, r.align_error, g.options.length]);
       if (sig === st.sig) {
         host.querySelector(".tabs").outerHTML = tabs;
         return;
@@ -782,12 +752,7 @@
           </li>`)
         .join("");
       const peaks = (r.peaks || []).filter((p) => p.mni);
-      const picos = peaks.length
-        ? `<h4 class="sub-titulo">Picos (MNI)</h4><ol class="picos">${peaks
-            .map((p) => `<li><span>${esc(p.label || "sin etiqueta en Harvard-Oxford")}</span>
-              <span class="hint">z ${num(p.z_max, 1)} · ${p.voxels} vóx. · (${p.mni.map((v) => Math.round(v)).join(", ")})</span></li>`)
-            .join("")}</ol>`
-        : "";
+      const picos = peaks.length ? `<h4 class="sub-titulo">Clústeres</h4><ol class="picos">${peaks.map(clusterItem).join("")}</ol>` : "";
 
       dropViewer();
       host.innerHTML = `${tabs}
@@ -800,15 +765,18 @@
           <div class="visor-barra">
             ${espacio}
             <span class="hint visor-estado" id="${key}-estado"></span>
+            <label class="umbral" title="Umbral z: sube para dejar solo la activación más fuerte">
+              <span class="ley-z">z</span>
+              <input type="range" id="${key}-umbral" min="2.3" max="${zr.max}" step="0.1" value="${thr}" aria-label="Umbral z">
+              <span class="umbral-escala"><span id="${key}-thr">${num(thr, 1)}</span><span class="ley-barra"></span><span>${num(zr.max, 1)}</span></span>
+            </label>
           </div>
           <div class="visor">
-            <canvas id="${key}-canvas" aria-label="Mapa z de ${esc(st.code)}"></canvas>
-            <div class="visor-leyenda">
-              <div class="ley-fila"><span class="ley-z">z</span><span class="ley-barra"></span></div>
-              <div class="ley-fila ley-nums"><span id="${key}-thr">${num(thr, 1)}</span><span>${num(zr.max, 1)}</span></div>
-              <input type="range" id="${key}-umbral" min="2.3" max="${zr.max}" step="0.1" value="${thr}" aria-label="Umbral z">
-            </div>
+            <canvas id="${key}-canvas" aria-label="Mapa z de ${esc(st.code)}, convención radiológica"></canvas>
+            <span class="rl" style="left:0.4%">R</span><span class="rl" style="left:31.2%">L</span>
+            <span class="rl" style="left:33.7%">R</span><span class="rl" style="left:64.5%">L</span>
           </div>
+          <p class="visor-cursor" id="${key}-cursor" aria-live="polite">${views.mni ? "Pasa el cursor sobre el mapa en Atlas MNI para ver el área." : ""}</p>
           ${r.align_error ? `<p class="hint">${UI.icon("alert")} ${esc(r.align_error)}</p>` : ""}
           <div class="res-graficos">
             <figure><figcaption>Movimiento</figcaption>${motionChart(r)}</figure>
@@ -842,9 +810,18 @@
       }
       try {
         if (!st.nv) {
-          st.nv = new niivue.Niivue({ backColor: [0.004, 0.07, 0.08, 1], show3Dcrosshair: false, isColorbar: false,
-            crosshairColor: [0.49, 0.78, 0.85, 1], crosshairWidth: 1, isOrientCube: false });
+          // Convención radiológica (derecha del paciente a la izquierda), como el reporte de FEAT; las letras
+          // R/L van en HTML encima de los cortes axial y coronal. Los tres cortes del mismo tamaño.
+          st.nv = new niivue.Niivue({ backColor: [0, 0, 0, 1], show3Dcrosshair: false, isColorbar: false,
+            crosshairColor: [0.49, 0.78, 0.85, 1], crosshairWidth: 1, isOrientCube: false,
+            isRadiologicalConvention: true, multiplanarEqualSize: true, isOrientationTextVisible: false });
           await st.nv.attachTo(`${key}-canvas`);
+          const cv = $(`${key}-canvas`);
+          let pending = null;
+          cv.addEventListener("mousemove", (e) => {
+            pending = [e.offsetX, e.offsetY];
+            if (!st.hoverRaf) st.hoverRaf = requestAnimationFrame(() => { st.hoverRaf = 0; readCursor(pending); });
+          });
           st.nv.setSliceType(st.nv.sliceTypeMultiplanar);
           st.nv.setMultiplanarLayout(3); // fila: axial, coronal y sagital lado a lado
         }
@@ -862,6 +839,20 @@
         status.textContent = `No se pudo mostrar: ${err.message}`;
         st.loaded = null;
       }
+    }
+
+    // Área bajo el cursor en el MNI con los atlas de etiquetas de FSL (se cargan una vez, en el navegador).
+    async function readCursor([px, py]) {
+      const out = $(`${key}-cursor`);
+      if (!out || !st.nv || st.space !== "mni" || st.nv.volumes.length < 2) return;
+      const dpr = st.nv.uiData.dpr || window.devicePixelRatio || 1;
+      const frac = st.nv.canvasPos2frac([px * dpr, py * dpr]);
+      if (!frac || frac[0] < 0) return;
+      const mm = Array.from(st.nv.frac2mm(frac)).slice(0, 3);
+      const z = valueAt(st.nv.volumes[1], mm);
+      const where = await Atlas.describe(mm);
+      out.textContent = `MNI (${mm.map((v) => Math.round(v)).join(", ")})${z > 0 ? ` · z ${num(z, 1)}` : ""}${where ? ` · ${where}` : ""}`;
+      out.classList.toggle("activo", z > 0);
     }
 
     const host = $(hostId);
@@ -909,42 +900,111 @@
     return { render, reset };
   }
 
+  // Nombre de la serie sin el prefijo de la secuencia (ep2d_bold_motor_mano_derecha → motor_mano_derecha).
+  const shortName = (d) => (d || "").replace(/^((ep2d|bold|fmri|epi|func)[_ ]+)+/i, "");
+
+  function valueAt(vol, mm) {
+    try {
+      const v = vol.mm2vox(mm);
+      const d = vol.hdr.dims;
+      if (v.some((x, i) => x < 0 || x >= d[i + 1])) return 0;
+      return vol.getValue(v[0], v[1], v[2]) || 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  // Atlas de etiquetas de FSL servidos por el motor (Harvard-Oxford, Talairach, Juelich, cerebelo).
+  const Atlas = (() => {
+    const names = ["ho-cort", "ho-sub", "talairach", "juelich", "cerebelo"];
+    let loading = null;
+    const imgs = {};
+    function load() {
+      if (!loading) {
+        loading = Promise.all(names.map(async (n) => {
+          try {
+            const [img, labels] = await Promise.all([
+              niivue.NVImage.loadFromUrl({ url: `${MOTOR}/recursos/atlas/${n}`, name: `${n}.nii.gz` }),
+              api(`/recursos/atlas/${n}/etiquetas`),
+            ]);
+            imgs[n] = { img, labels };
+          } catch {
+            /* sin ese atlas: se muestra lo que haya */
+          }
+        }));
+      }
+      return loading;
+    }
+    const label = (n, mm) => {
+      const a = imgs[n];
+      if (!a) return null;
+      const v = Math.round(valueAt(a.img, mm));
+      return v > 0 ? a.labels[v] || null : null;
+    };
+    async function describe(mm) {
+      await load();
+      const ho = label("ho-cort", mm) || label("ho-sub", mm) || label("cerebelo", mm);
+      const tal = (label("talairach", mm) || "").split(".");
+      const ba = (tal[4] || "").match(/Brodmann area (\d+)/);
+      const jue = (label("juelich", mm) || "").replace(/^GM\s+/, "").replace(/\s+[LR]$/, "");
+      const parts = [];
+      const hemi = mm[0] < -1 ? "Izq." : mm[0] > 1 ? "Der." : "";
+      if (ho || (tal[2] && tal[2] !== "*")) parts.push(`${hemi ? hemi + " " : ""}${ho || tal[2]}`);
+      if (ba) parts.push(`BA${ba[1]}${BA[ba[1]] ? ` (${BA[ba[1]]})` : ""}`);
+      if (jue && !jue.startsWith("WM ")) parts.push(`Juelich: ${jue}`);
+      return parts.join(" · ") || (ho === null && !tal[2] ? "fuera de los atlas" : "");
+    }
+    return { describe };
+  })();
+
+  // Áreas de Brodmann más frecuentes en fMRI prequirúrgica (nombre corto en español).
+  const BA = {
+    1: "somatosensorial primaria", 2: "somatosensorial primaria", 3: "somatosensorial primaria",
+    4: "motora primaria", 5: "parietal superior", 6: "premotora / motora suplementaria", 7: "parietal superior",
+    8: "campo ocular frontal", 9: "prefrontal dorsolateral", 10: "frontopolar", 11: "orbitofrontal",
+    13: "ínsula", 17: "visual primaria", 18: "visual de asociación", 19: "visual de asociación",
+    20: "temporal inferior", 21: "temporal medio", 22: "temporal superior (Wernicke)", 23: "cingulado posterior",
+    24: "cingulado anterior", 25: "subgenual", 28: "entorrinal", 29: "retroesplenial", 30: "retroesplenial",
+    31: "cingulado posterior", 32: "cingulado anterior", 34: "entorrinal", 35: "perirrinal", 36: "parahipocampal",
+    37: "fusiforme", 38: "polo temporal", 39: "giro angular", 40: "giro supramarginal",
+    41: "auditiva primaria", 42: "auditiva primaria", 43: "gustativa", 44: "Broca (opercular)",
+    45: "Broca (triangular)", 46: "prefrontal dorsolateral", 47: "frontal inferior orbital",
+  };
+  const HEMI = { izq: "Izq.", der: "Der.", "línea media": "Línea media" };
+
+  function clusterItem(p) {
+    const giro = p.label || p.gyrus || "sin etiqueta en los atlas";
+    const ba = p.ba ? ` · BA${p.ba}${BA[p.ba] ? ` (${BA[p.ba]})` : ""}` : "";
+    const extra = [p.juelich ? `Juelich: ${p.juelich}` : "", p.lobe ? p.lobe : "",
+      p.covers && p.covers.length ? `cubre: ${p.covers.join(", ")}` : ""].filter(Boolean).join(" · ");
+    return `<li><span class="cl-titulo">${esc(HEMI[p.hemi] || "")}${p.hemi ? " · " : ""}${esc(giro)}${esc(ba)}</span>
+      ${extra ? `<span class="hint">${esc(extra)}</span>` : ""}
+      <span class="hint cl-datos">z ${num(p.z_max, 1)} · ${p.voxels} vóx. · MNI (${p.mni.map((v) => Math.round(v)).join(", ")})</span></li>`;
+  }
+
   const hot = ResultsView("resultados", "caliente");
   const full = ResultsView("resultados-completo", "completo");
 
   // ------------------------------------------------------------------ 3 · resultados en caliente
   function renderResults() {
     if (!study) return;
-    const groups = {};
-    [...(study.series || [])]
-      .filter((s) => s.result && s.code && s.status !== "feat")
+    // Una pestaña por serie: puede haber varias de la misma tarea y todas se ven.
+    const list = [...(study.series || [])]
+      .filter((s) => s.result && s.status !== "feat")
       .sort(byNumber)
-      .forEach((s) => {
-        (groups[s.code] = groups[s.code] || []).push({
-          id: s.id,
-          label: `${s.id}${s.valid ? " · válida" : s.valid === false ? " · descartada" : ""}`,
-          result: s.result,
-          valid: !!s.valid,
-        });
-      });
-    const list = Object.keys(groups)
-      .map((code) => ({ code, options: groups[code], first: Math.min(...groups[code].map((o) => numberOf(o.id))) }))
-      .sort((a, b) => a.first - b.first);
+      .map((s) => ({ code: s.id, title: `${s.id} · ${shortName(s.description) || s.result.code}`,
+        options: [{ id: s.id, label: s.description || s.id, result: s.result, valid: true }] }));
     $("sec-resultados").hidden = !list.length;
     hot.render(list);
     renderFullResults();
   }
 
-  function numberOf(id) {
-    const s = (study.series || []).find((x) => x.id === id);
-    return s ? s.number || 0 : 0;
-  }
-
   // ------------------------------------------------------------------ 4 · procesamiento completo
   function fullPlan() {
     const series = study ? study.series || [] : [];
-    const t1 = series.find((s) => s.kind === "anat" && s.valid);
-    const tasks = series.filter((s) => s.kind === "bold" && s.valid && s.code && s.design && !s.design.error).sort(byNumber);
+    const t1s = series.filter((s) => s.kind === "anat" && s.path && !["omitida", "llegando"].includes(s.status)).sort(byNumber);
+    const t1 = t1s[t1s.length - 1];
+    const tasks = series.filter((s) => s.kind === "bold" && s.design && !s.design.error).sort(byNumber);
     return { t1, tasks };
   }
 
@@ -953,7 +1013,7 @@
     const hasRun = study.status && study.status !== "nuevo";
     $("sec-completo").hidden = !tasks.length && !hasRun;
     $("completo-resumen").textContent = tasks.length
-      ? `fMRIPrep (paso 8A) → confounds → FEAT con ${t1 ? `la T1 ${t1.id}` : "la T1 (falta)"} y ${tasks.map((s) => `${s.code} (${s.id})`).join(", ")}. Tarda de 1 a 2 horas.`
+      ? `fMRIPrep (paso 8A) → confounds → FEAT con ${t1 ? `la T1 ${t1.id}` : "la T1 (falta)"} y ${tasks.map((s) => `${s.id} ${s.code || s.description || ""}`.trim()).join(", ")}. Tarda de 1 a 2 horas.`
       : "";
     const busy = ["procesando", "en_cola"].includes(study.status);
     const sello = $("estado-sello");
@@ -988,7 +1048,7 @@
 
   function renderFullResults() {
     const res = study.results || [];
-    full.render(res.map((r) => ({ code: r.code, options: [{ id: r.code, label: `${r.series || ""} · fMRIPrep`, result: r, valid: true }] })));
+    full.render(res.map((r) => ({ code: r.code, title: r.code, options: [{ id: r.code, label: `${r.series || ""} · fMRIPrep`, result: r, valid: true }] })));
   }
 
   function fmtSecs(s) {

@@ -205,50 +205,33 @@ def _series(meta: dict, series_id: str) -> dict:
 
 @app.patch("/studies/{sid}/series/{series_id}")
 async def edit_series(sid: str, series_id: str, request: Request):
-    """Cambia la tarea de una serie o la marca como la válida de su tarea."""
+    """Cambia la tarea de una serie (código de FEAT o "" = otra tarea, con la descripción como nombre)."""
     meta = _get(sid)
     s = _series(meta, series_id)
     body = await request.json()
     if s.get("status") in RUNNING:
         raise HTTPException(409, "La serie se está procesando")
-    rerun = None
-    if "code" in body:
-        code = body["code"]
-        if code not in TASK_CODES:
-            raise HTTPException(422, "Tarea desconocida")
-        if s.get("kind") not in pipeline.BOLD_KINDS:
-            raise HTTPException(422, "Solo las BOLD tienen tarea")
-        design = design_for(s["nvols"], s["tr"])
-        changed = code != s.get("code")
+    if "code" not in body:
+        raise HTTPException(422, "Falta la tarea")
+    code = body["code"] or ""
+    if code and code not in TASK_CODES:
+        raise HTTPException(422, "Tarea desconocida")
+    if s.get("kind") not in pipeline.BOLD_KINDS:
+        raise HTTPException(422, "Solo las BOLD tienen tarea")
+    design = design_for(s["nvols"], s["tr"])
+    changed = (code or None) != s.get("code")
 
-        def fn(m):
-            ser = pipeline.find_series(m, series_id)
-            ser.update(code=code, code_manual=code, design=design)
-            if design.get("error"):
-                ser.update(status="pendiente", note=design["error"])
-            elif changed or ser.get("status") in ("pendiente", "error", "cancelada"):
-                ser.update(status="en_cola", note=None, error=None, result=None)
-            pipeline.recompute_validity(m)
+    def fn(m):
+        ser = pipeline.find_series(m, series_id)
+        ser.update(code=code or None, code_manual=code, design=design)
+        if design.get("error"):
+            ser.update(status="pendiente", note=design["error"])
+        elif changed or ser.get("status") in ("pendiente", "error", "cancelada"):
+            ser.update(status="en_cola", note=None, error=None, result=None)
 
-        meta = studies.mutate(sid, fn)
-        s = pipeline.find_series(meta, series_id)
-        if s["status"] == "en_cola":
-            rerun = "feat"
-    if body.get("valid") is True:
-        if s.get("valid") is None:
-            raise HTTPException(422, "Esta serie no compite con otra")
-        key = "T1" if s.get("kind") == "anat" else s.get("code")
-
-        def fn(m):
-            m.setdefault("valid_choice", {})[key] = series_id
-            pipeline.recompute_validity(m)
-
-        meta = studies.mutate(sid, fn)
-        t1 = meta.get("t1") or {}
-        if key == "T1" and t1.get("series") != series_id:
-            rerun = "t1"
-    if rerun:
-        pipeline.enqueue(sid, rerun, series_id)
+    meta = studies.mutate(sid, fn)
+    if pipeline.find_series(meta, series_id)["status"] == "en_cola":
+        pipeline.enqueue(sid, "feat", series_id)
     studies.emit(sid, "series", id=series_id)
     return pipeline.find_series(studies.load(sid), series_id)
 
@@ -263,8 +246,9 @@ def process_series(sid: str, series_id: str):
     if not s.get("kind") or not s.get("path"):
         pipeline.series_arrived(sid, series_id)
     elif s["kind"] == "anat":
-        if not s.get("valid"):
-            pipeline.set_series(sid, series_id, status="lista", error=None)  # solo se prepara la T1 válida
+        latest = pipeline.valid_t1(meta)
+        if not latest or latest["id"] != series_id:
+            pipeline.set_series(sid, series_id, status="lista", error=None)  # se usa la T1 más reciente
             return {"queued": False}
         pipeline.set_series(sid, series_id, status="en_cola", error=None)
         pipeline.enqueue(sid, "t1", series_id)
@@ -360,6 +344,27 @@ def mni_background(res: int = 1):
     if not p.is_file():
         raise HTTPException(404, f"No se encontró MNI152_T1_{res}mm_brain en FSLDIR")
     return FileResponse(p)
+
+
+@app.get("/recursos/atlas/{name}")
+def atlas_image(name: str):
+    """Atlas de etiquetas de FSL (2 mm, MNI152) para saber qué área hay bajo el cursor."""
+    if name not in registro.LABEL_ATLASES:
+        raise HTTPException(404, "Atlas desconocido")
+    p = registro.atlas_image(name)
+    if not p.is_file():
+        raise HTTPException(404, f"No se encontró {p.name} en FSLDIR")
+    return FileResponse(p)
+
+
+@app.get("/recursos/atlas/{name}/etiquetas")
+def atlas_labels(name: str):
+    if name not in registro.LABEL_ATLASES:
+        raise HTTPException(404, "Atlas desconocido")
+    try:
+        return registro.atlas_labels(name)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(404, f"No se pudo leer el atlas: {exc}")
 
 
 def main() -> None:

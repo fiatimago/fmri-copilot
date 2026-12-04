@@ -132,7 +132,7 @@ def design_for(nvols: int, tr: float) -> dict:
 
 def build_fsf(template_text: str, design: dict, code: str) -> str:
     """Mismo resultado que FsfGen.buildFsf() con la plantilla exacta (paradigm_hp no cambia)."""
-    if code not in TASK_CODES:
+    if code not in TASK_CODES and code != "TAREA":  # TAREA: tareas fuera de la guía (el motor pone la ruta)
         raise ValueError(f"Código de tarea desconocido: {code}")
     t = template_text
     t = set_field(t, "fmri(tr)", f"{design['tr']:.6f}")

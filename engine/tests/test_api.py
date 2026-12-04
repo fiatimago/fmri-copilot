@@ -70,7 +70,7 @@ def test_watch_rejects_bad_folders(monkeypatch, data_dir, tmp_path):
     assert c.delete(f"/studies/{sid}/watch").json()["watch"]["active"] is False
 
 
-def test_series_edit_and_validity(monkeypatch, data_dir):
+def test_series_task_edit(monkeypatch, data_dir):
     from app import studies
 
     c = client(monkeypatch)
@@ -79,34 +79,19 @@ def test_series_edit_and_validity(monkeypatch, data_dir):
     sid = c.post("/studies", json={}).json()["id"]
     base = {"kind": "bold", "nvols": 100, "tr": 2.0, "path": "/x.nii.gz", "time": "", "status": "lista",
             "code": "LH", "design": {"npts": 100}}
-
-    def add(m):
-        m["series"] += [{**base, "id": "S05", "number": 5}, {**base, "id": "S08", "number": 8},
-                        {**base, "id": "S09", "number": 9, "code": None, "status": "pendiente", "note": "Elige la tarea"}]
-        main.pipeline.recompute_validity(m)
-
-    studies.mutate(sid, add)
-    assert c.patch(f"/studies/{sid}/series/S99", json={"valid": True}).status_code == 404
-    r = c.patch(f"/studies/{sid}/series/S05", json={"valid": True})
-    assert r.status_code == 200 and r.json()["valid"] is True
-    assert next(s for s in c.get(f"/studies/{sid}").json()["series"] if s["id"] == "S08")["valid"] is False
-    assert c.patch(f"/studies/{sid}/series/S09", json={"code": "ROSTROS"}).status_code == 422
-    r = c.patch(f"/studies/{sid}/series/S09", json={"code": "MENV"})
-    assert r.json()["status"] == "en_cola" and queued == [("feat", "S09")]
-    assert c.post(f"/studies/{sid}/series/S05/process").status_code == 200
-
-    # Mientras una serie se procesa no se cambia su tarea; una T1 descartada no se prepara.
-    def more(m):
-        m["series"] += [{**base, "id": "S10", "number": 10, "status": "alineando"},
-                        {"id": "S03", "number": 3, "kind": "anat", "path": "/t1.nii.gz", "status": "error", "time": ""},
-                        {"id": "S11", "number": 11, "kind": "anat", "path": "/t1b.nii.gz", "status": "lista", "time": ""}]
-        main.pipeline.recompute_validity(m)
-
-    studies.mutate(sid, more)
+    studies.mutate(sid, lambda m: m["series"].extend([
+        {**base, "id": "S05", "number": 5}, {**base, "id": "S10", "number": 10, "status": "alineando"},
+        {"id": "S03", "number": 3, "kind": "anat", "path": "/t1.nii.gz", "status": "error", "time": ""},
+        {"id": "S11", "number": 11, "kind": "anat", "path": "/t1b.nii.gz", "status": "lista", "time": ""}]))
+    assert c.patch(f"/studies/{sid}/series/S99", json={"code": "LH"}).status_code == 404
+    assert c.patch(f"/studies/{sid}/series/S05", json={"code": "ROSTROS"}).status_code == 422
+    r = c.patch(f"/studies/{sid}/series/S05", json={"code": ""})  # otra tarea: se usa la descripción
+    assert r.json()["code"] is None and r.json()["status"] == "en_cola" and queued == [("feat", "S05")]
     assert c.patch(f"/studies/{sid}/series/S10", json={"code": "MENV"}).status_code == 409
     queued.clear()
-    r = c.post(f"/studies/{sid}/series/S03/process")
-    assert r.json() == {"queued": False} and queued == []
+    # Con varias T1 se prepara la más reciente; reintentar una anterior no la prepara.
+    assert c.post(f"/studies/{sid}/series/S03/process").json() == {"queued": False} and queued == []
+    assert c.post(f"/studies/{sid}/series/S11/process").json() == {"queued": True} and queued == [("t1", "S11")]
 
 
 def test_delete_busy_study_keeps_watching(monkeypatch, data_dir, tmp_path):

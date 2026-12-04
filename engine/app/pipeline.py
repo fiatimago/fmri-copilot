@@ -28,7 +28,7 @@ from . import fsf as fsfmod
 from . import qc, registro, studies
 from .config import settings
 from .nifti import is_nifti, read_header
-from .series import _bids_key, classify_nifti, guess_code
+from .series import _bids_key, classify_nifti, guess_code, task_label
 
 PRIORITY = {"convert": 0, "feat": 1, "t1": 2, "align": 3, "full": 4}
 BOLD_KINDS = ("bold", "bold_preproc")
@@ -168,8 +168,6 @@ def set_series(sid: str, series_id: str, **changes) -> dict:
     def fn(meta):
         s = find_series(meta, series_id)
         s.update(changes)
-        if "status" in changes:
-            recompute_validity(meta)
         out.update(s)
 
     studies.mutate(sid, fn)
@@ -189,30 +187,16 @@ def _sort_key(s: dict):
     return (s.get("number") or 0, s.get("time") or "", s["id"])
 
 
-def recompute_validity(meta: dict) -> None:
-    """En cada tarea (y en la T1) vale una sola serie: la elegida a mano o, si no, la más reciente."""
-    choice = meta.setdefault("valid_choice", {})
-    groups: dict[str, list[dict]] = {}
-    for s in meta.get("series", []):
-        s["valid"], s["repeats"] = None, 0
-        if s.get("status") in ("error", "omitida", "llegando"):
-            continue
-        key = "T1" if s.get("kind") == "anat" else (s.get("code") if s.get("kind") in BOLD_KINDS else None)
-        if key:
-            groups.setdefault(key, []).append(s)
-    for key, items in groups.items():
-        items.sort(key=_sort_key)
-        ids = [s["id"] for s in items]
-        # Una repetición que no se puede procesar (volúmenes que no cuadran) no desplaza a la buena.
-        usable = [s["id"] for s in items if not (s.get("design") or {}).get("error")]
-        chosen = choice.get(key) if choice.get(key) in ids else (usable or ids)[-1]
-        for s in items:
-            s["valid"] = s["id"] == chosen
-            s["repeats"] = len(items)
-
-
 def valid_t1(meta: dict) -> dict | None:
-    return next((s for s in meta.get("series", []) if s.get("kind") == "anat" and s.get("valid")), None)
+    """La T1 que se usa para alinear: la más reciente que se convirtió bien."""
+    t1s = [s for s in meta.get("series", []) if s.get("kind") == "anat" and s.get("path")
+           and s.get("status") not in ("omitida", "llegando")]
+    return max(t1s, key=_sort_key) if t1s else None
+
+
+def label_of(s: dict) -> str:
+    """Nombre de la tarea de una serie (código de FEAT o su descripción)."""
+    return task_label(s.get("code"), s.get("description"), s["id"])
 
 
 # ---------------------------------------------------------------- cola de trabajos
@@ -390,7 +374,9 @@ def do_convert(sid: str, series_id: str, _payload: dict) -> None:
     changes = {k: item[k] for k in ("path", "nvols", "tr", "shape", "voxel_mm")}
     changes["kind"] = kind
     changes["error"] = None
-    code = s.get("code_manual") or guess_code(f"{s.get('description', '')} {item['name']}")
+    # "" = el usuario eligió "Otra": se procesa con la descripción como nombre.
+    code = s["code_manual"] if s.get("code_manual") is not None else guess_code(f"{s.get('description', '')} {item['name']}")
+    code = code or None
     changes["code"] = code if kind in BOLD_KINDS else None
     design = fsfmod.design_for(item["nvols"], item["tr"]) if kind in BOLD_KINDS else None
     changes["design"] = design
@@ -401,9 +387,7 @@ def do_convert(sid: str, series_id: str, _payload: dict) -> None:
         changes["confounds"] = conf
     note = None
     if kind in BOLD_KINDS:
-        if not code:
-            note = "Elige la tarea"
-        elif design and design.get("error"):
+        if design and design.get("error"):
             note = design["error"]
         elif kind == "bold_preproc" and not conf:
             note = "Faltan los confounds de esta BOLD preprocesada"
@@ -420,24 +404,14 @@ def do_convert(sid: str, series_id: str, _payload: dict) -> None:
     def fn(meta):
         ser = find_series(meta, series_id)
         ser.update(changes)
-        key = "T1" if kind == "anat" else changes["code"]
-        choice = meta.setdefault("valid_choice", {})
-        # Una serie nueva de la misma tarea vuelve a la regla "vale la más reciente".
-        if key and key in choice:
-            try:
-                chosen = find_series(meta, choice[key])
-                if _sort_key(ser) > _sort_key(chosen):
-                    del choice[key]
-            except KeyError:
-                del choice[key]
-        recompute_validity(meta)
-        after["valid"] = ser.get("valid")
+        latest = valid_t1(meta)
+        after["latest_t1"] = bool(latest and latest["id"] == series_id)
 
     studies.mutate(sid, fn)
     studies.emit(sid, "series", id=series_id, status=status)
     if status == "en_cola":
         if kind == "anat":
-            if after.get("valid"):
+            if after.get("latest_t1"):  # con varias T1 se alinea con la más reciente
                 enqueue(sid, "t1", series_id)
             else:
                 set_series(sid, series_id, status="lista")
@@ -466,7 +440,10 @@ def prepare_confounds(sid: str, code: str, conf: str | None, out: Path, log_path
 
 def run_feat(sid: str, stage: str, code: str, design: dict, bold: str, conf_txt: str | None,
              feat_root: Path, log_path: Path) -> Path:
-    """Escribe el .fsf final desde la plantilla y corre `feat`. Devuelve la carpeta .feat."""
+    """Escribe el .fsf final desde la plantilla y corre `feat`. Devuelve la carpeta .feat.
+
+    `code` es el nombre de la tarea (código de FEAT o la descripción de la serie, ya limpia).
+    """
     if conf_txt:
         n = sum(1 for line in open(conf_txt, encoding="utf-8") if line.strip())
         if n != design["npts"]:
@@ -476,7 +453,8 @@ def run_feat(sid: str, stage: str, code: str, design: dict, bold: str, conf_txt:
     if feat_dir.exists():
         shutil.rmtree(feat_dir)
     hdr = read_header(bold)
-    text = fsfmod.finalize(fsfmod.fsf_for(settings.fsf_dir, design, code), bold_path=bold,
+    fsf_code = code if code in fsfmod.TASK_CODES else "TAREA"  # outputdir se reescribe en finalize
+    text = fsfmod.finalize(fsfmod.fsf_for(settings.fsf_dir, design, fsf_code), bold_path=bold,
                            outputdir=str(feat_root / code), total_voxels=hdr["total_voxels"],
                            confounds_path=conf_txt)
     fsf_path = feat_root / f"{code}.fsf"
@@ -540,9 +518,9 @@ def build_result(sid: str, code: str, design: dict, feat_dir: Path, conf: str | 
 def do_feat(sid: str, series_id: str, _payload: dict) -> None:
     meta = studies.load(sid)
     s = find_series(meta, series_id)
-    design, code = s.get("design") or {}, s.get("code")
-    if not code or not design or design.get("error"):
-        raise StageError(s.get("note") or "La serie no tiene tarea o diseño")
+    design, code = s.get("design") or {}, label_of(s)
+    if not design or design.get("error"):
+        raise StageError(s.get("note") or "La serie no tiene diseño")
     folder = _series_dir(sid, s)
     in_mni = s["kind"] == "bold_preproc"
     set_series(sid, series_id, status="feat", error=None, result=None)
@@ -555,7 +533,8 @@ def do_feat(sid: str, series_id: str, _payload: dict) -> None:
     result = build_result(sid, code, design, feat_dir, s.get("confounds"), in_mni)
     if in_mni:
         try:
-            result["peaks"] = registro.peaks(result["clusters"], feat_dir / "thresh_zstat1.nii.gz", None)
+            result["peaks"] = registro.peaks(result["clusters"], feat_dir / "thresh_zstat1.nii.gz", None,
+                                                feat_dir / "cluster_mask_zstat1.nii.gz")
         except (OSError, subprocess.SubprocessError):
             result["peaks"] = []
     meta = studies.load(sid)
@@ -572,8 +551,9 @@ def do_feat(sid: str, series_id: str, _payload: dict) -> None:
 def do_t1(sid: str, series_id: str, _payload: dict) -> None:
     meta = studies.load(sid)
     s = find_series(meta, series_id)
-    if not s.get("valid"):
-        set_series(sid, series_id, status="lista")  # solo se prepara la T1 válida
+    latest = valid_t1(meta)
+    if not latest or latest["id"] != series_id:
+        set_series(sid, series_id, status="lista")  # con varias T1 se usa la más reciente
         return
     if not registro.mni_path().is_file():
         raise StageError("No encuentro MNI152_T1_2mm_brain en $FSLDIR/data/standard")
@@ -619,7 +599,7 @@ def do_align(sid: str, series_id: str, _payload: dict) -> None:
         raise StageError("La alineación a la T1 y al MNI152 no terminó (el resultado sobre la BOLD sigue sirviendo)")
     try:
         peaks = registro.peaks(s["result"].get("clusters", []), feat_dir / "example_func.nii.gz",
-                               out / "func2MNI.mat")
+                               out / "func2MNI.mat", out / "clusters_MNI.nii.gz")
     except (OSError, subprocess.SubprocessError):
         peaks = []
     _time_step(sid, series_id, "alineacion", time.time() - t0)
@@ -631,7 +611,7 @@ def do_align(sid: str, series_id: str, _payload: dict) -> None:
         res["views"] = {
             "mni": {"bg": "mni", "map": f"{rel}/thresh_MNI.nii.gz"},
             "t1": {"bg": f"{t1['dir']}/T1.nii.gz", "map": f"{rel}/thresh_T1.nii.gz"},
-            "bold": res["views"]["bold"],
+            "bold": {"bg": res["views"]["bold"]["bg"], "map": f"{rel}/thresh_bold.nii.gz"},
         }
         res["peaks"] = peaks
         res["t1_series"] = t1["series"]
@@ -645,20 +625,29 @@ def do_align(sid: str, series_id: str, _payload: dict) -> None:
 # ---------------------------------------------------------------- modo completo
 
 def validate_full(meta: dict, body: dict) -> dict:
-    """Arma el trabajo del modo completo con las series válidas. Lanza ValueError si falta algo."""
+    """Arma el trabajo del modo completo con todas las BOLD procesables. Lanza ValueError si falta algo."""
     if body.get("lesion"):
         raise ValueError("Paciente con lesión: el modo completo automático no aplica. Haz la segmentación y el "
                          "registro ANTs de la guía (pasos 5–7) y fMRIPrep 8B; luego carga esa salida.")
     anat = valid_t1(meta)
     if not anat:
         raise ValueError("El modo completo necesita la anatómica T1")
+    bolds = [s for s in sorted(meta.get("series", []), key=_sort_key)
+             if s.get("kind") == "bold" and s.get("design") and not s["design"].get("error")]
+    counts: dict[str, int] = {}
+    for s in bolds:
+        bl = _bids_label(label_of(s))
+        counts[bl] = counts.get(bl, 0) + 1
+    seen: dict[str, int] = {}
     tasks = []
-    for s in sorted(meta.get("series", []), key=_sort_key):
-        if s.get("kind") == "bold" and s.get("valid") and s.get("code") and s.get("design") \
-                and not s["design"].get("error"):
-            tasks.append({"series": s["id"], "code": s["code"], "design": s["design"]})
+    for s in bolds:
+        bl = _bids_label(label_of(s))
+        seen[bl] = seen.get(bl, 0) + 1
+        run = seen[bl] if counts[bl] > 1 else None  # misma tarea repetida: run-01, run-02 (BIDS)
+        name = label_of(s) + (f"_run{run}" if run else "")
+        tasks.append({"series": s["id"], "code": name, "bids": bl, "run": run, "design": s["design"]})
     if not tasks:
-        raise ValueError("No hay tareas válidas sin preprocesar")
+        raise ValueError("No hay tareas sin preprocesar")
     if not settings.license_path.is_file():
         raise ValueError(f"No está la licencia de FreeSurfer en {settings.license_path}")
     return {"anat": anat["id"], "tasks": tasks}
@@ -691,7 +680,8 @@ def do_full(sid: str, _series: str | None, payload: dict) -> None:
             if anat_mni.is_file():
                 result["views"]["t1"] = {"bg": str(anat_mni.relative_to(d)), "map": result["views"]["mni"]["map"]}
             try:
-                result["peaks"] = registro.peaks(result["clusters"], feat_dir / "thresh_zstat1.nii.gz", None)
+                result["peaks"] = registro.peaks(result["clusters"], feat_dir / "thresh_zstat1.nii.gz", None,
+                                                feat_dir / "cluster_mask_zstat1.nii.gz")
             except (OSError, subprocess.SubprocessError):
                 result["peaks"] = []
         studies.mutate(sid, lambda meta: meta["results"].append(result))
@@ -707,7 +697,12 @@ def do_full(sid: str, _series: str | None, payload: dict) -> None:
 
 
 def _bids_label(code: str) -> str:
-    return code.replace("_", "").lower()
+    return "".join(c for c in code if c.isalnum()).lower() or "tarea"
+
+
+def _bids_name(t: dict) -> str:
+    """task-motorder o task-motorder_run-02 (si la tarea se repitió)."""
+    return f"task-{t['bids']}" + (f"_run-{t['run']:02d}" if t.get("run") else "")
 
 
 def _copy_with_sidecar(src: str, dst_base: Path, extra: dict) -> None:
@@ -757,9 +752,8 @@ def run_full_preproc(sid: str, payload: dict) -> list[tuple[dict, str, str]]:
         _copy_with_sidecar(anat["path"], bids / f"sub-{subj}" / "anat" / f"sub-{subj}_T1w", {})
         for t in payload["tasks"]:
             s = sel[t["series"]]
-            label = _bids_label(t["code"])
-            _copy_with_sidecar(s["path"], bids / f"sub-{subj}" / "func" / f"sub-{subj}_task-{label}_bold",
-                               {"TaskName": label, "RepetitionTime": t["design"]["tr"]})
+            _copy_with_sidecar(s["path"], bids / f"sub-{subj}" / "func" / f"sub-{subj}_{_bids_name(t)}_bold",
+                               {"TaskName": t["bids"], "RepetitionTime": t["design"]["tr"]})
     with Stage(sid, "bids-validator", "Validación BIDS"):
         # Guía, paso 4: los warnings no detienen; los errores sí.
         name = f"fmricopilot-{sid}-validator"
@@ -803,9 +797,9 @@ def run_full_preproc(sid: str, payload: dict) -> list[tuple[dict, str, str]]:
     func = out / f"sub-{subj}" / "func"
     prepared = []
     for t in payload["tasks"]:
-        label = _bids_label(t["code"])
-        bold = func / f"sub-{subj}_task-{label}_space-MNI152NLin6Asym_res-2_desc-preproc_bold.nii.gz"
-        conf = func / f"sub-{subj}_task-{label}_desc-confounds_timeseries.tsv"
+        name = _bids_name(t)
+        bold = func / f"sub-{subj}_{name}_space-MNI152NLin6Asym_res-2_desc-preproc_bold.nii.gz"
+        conf = func / f"sub-{subj}_{name}_desc-confounds_timeseries.tsv"
         if not bold.is_file() or not conf.is_file():
             raise StageError(f"fMRIPrep no generó la BOLD MNI o los confounds de {t['code']}")
         prepared.append((t, str(bold), str(conf)))

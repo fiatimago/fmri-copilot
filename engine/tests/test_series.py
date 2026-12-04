@@ -20,6 +20,8 @@ def test_guess_task():
     assert guess_task("sub-01_task-lvv_space-MNI") == ("lvv", None)
     assert guess_task("fMRI_MENV") == ("menv", None)
     assert guess_task("serie_sin_pista") == (None, None)
+    assert guess_task("ep2d_bold_motor_mano_derecha_finger_tapping") == (None, None)
+    assert guess_task("ep2d_bold_grasping") == (None, None)
 
 
 def test_scan_pairs_confounds_and_design(tmp_path, mk_nifti):

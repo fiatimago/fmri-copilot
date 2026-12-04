@@ -8,9 +8,12 @@ from pathlib import Path
 from .nifti import is_nifti, read_header, strip_ext
 
 # Pistas en el nombre de la serie o archivo → código de tarea de FEAT (guía de procesamiento, 10.1).
+# Tareas motoras que no son las de la guía (no tienen código): se procesan con su descripción como nombre.
+OTHER_TASK = re.compile(r"grasp|tapping|finger|pinza|prensi", re.I)
+
 TASK_HINTS = [
     (re.compile(r"motor.*(izq|left|_l\b|lh\b)|izq.*motor", re.I), "muni", "izq"),
-    (re.compile(r"motor|muni|finger|mano|hand", re.I), "muni", "der"),
+    (re.compile(r"motor|muni|mano|hand", re.I), "muni", "der"),
     (re.compile(r"menv|no.?verbal", re.I), "menv", None),
     (re.compile(r"\bmev\b|task-mev|epis.*verbal|memoria.*verbal", re.I), "mev", None),
     (re.compile(r"lvv|viso.?verbal|visoverbal", re.I), "lvv", None),
@@ -52,6 +55,8 @@ def find_dicoms(root: Path, limit: int | None = None) -> list[Path]:
 
 
 def guess_task(name: str) -> tuple[str | None, str | None]:
+    if OTHER_TASK.search(name):
+        return None, None
     for rx, task, hand in TASK_HINTS:
         if rx.search(name):
             return task, hand
@@ -75,6 +80,15 @@ def task_code(task: str | None, hand: str | None) -> str | None:
 
 def guess_code(name: str) -> str | None:
     return task_code(*guess_task(name))
+
+
+def task_label(code: str | None, description: str | None, fallback: str) -> str:
+    """Nombre de la tarea para carpetas y pestañas: el código de FEAT o, si no hay, la descripción limpia."""
+    if code:
+        return code
+    clean = re.sub(r"[^A-Za-z0-9_-]+", "_", description or "").strip("_")
+    clean = re.sub(r"^((ep2d|bold|fmri|epi|func|fm)_+)+", "", clean, flags=re.I)[:40]  # prefijos de la secuencia
+    return clean or fallback
 
 
 def _sidecar(path: Path) -> dict:
