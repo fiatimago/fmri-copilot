@@ -55,7 +55,7 @@
   async function api(path, opt = {}) {
     const r = await fetch(MOTOR + path, {
       ...opt,
-      headers: opt.body && !(opt.body instanceof FormData) ? { "content-type": "application/json", ...(opt.headers || {}) } : opt.headers,
+      headers: opt.body ? { "content-type": "application/json", ...(opt.headers || {}) } : opt.headers,
     });
     const text = await r.text();
     let data = null;
@@ -441,14 +441,21 @@
     return out;
   }
 
-  function xhrUpload(fd, onProgress) {
+  // Un archivo por petición: PUT con el archivo tal cual en el cuerpo (el motor lo guarda en input/<ruta>).
+  function putFile(rel, file, onProgress) {
     return new Promise((resolve, reject) => {
       const x = new XMLHttpRequest();
-      x.open("POST", `${MOTOR}/studies/${study.id}/files`);
+      x.open("PUT", `${MOTOR}/studies/${study.id}/input/${rel.split("/").map(encodeURIComponent).join("/")}`);
+      x.setRequestHeader("Content-Type", "application/octet-stream");
       x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded);
-      x.onload = () => (x.status < 300 ? resolve() : reject(new Error(x.responseText || x.status)));
+      x.onload = () => {
+        if (x.status < 300) return resolve();
+        let msg = x.responseText;
+        try { msg = JSON.parse(msg).detail; } catch (e) { /* texto tal cual */ }
+        reject(new Error(msg || x.status));
+      };
       x.onerror = () => reject(new Error("se perdió la conexión con el motor"));
-      x.send(fd);
+      x.send(file);
     });
   }
 
@@ -460,39 +467,34 @@
     const prefix = `subida-${Date.now()}/`;
     const total = entries.reduce((s, e) => s + e.file.size, 0);
     let sent = 0;
+    const inFlight = new Map();
     $("subida").hidden = false;
-    const show = (extra) => {
-      $("subida-barra").style.width = `${total ? Math.round(((sent + extra) / total) * 100) : 100}%`;
-      $("subida-texto").textContent = `Copiando al motor: ${mb(sent + extra)} de ${mb(total)}`;
+    const show = () => {
+      const now = sent + [...inFlight.values()].reduce((a, b) => a + b, 0);
+      $("subida-barra").style.width = `${total ? Math.round((now / total) * 100) : 100}%`;
+      $("subida-texto").textContent = `Copiando al motor: ${mb(now)} de ${mb(total)}`;
     };
-    let batch = [];
-    let size = 0;
-    const flush = async () => {
-      if (!batch.length) return;
-      const fd = new FormData();
-      batch.forEach((e) => {
-        fd.append("files", e.file, e.file.name);
-        fd.append("paths", prefix + e.path);
-      });
-      await xhrUpload(fd, show);
-      sent += size;
-      batch = [];
-      size = 0;
-      show(0);
+    // Cuatro a la vez: con miles de DICOM pequeños, una por una sería lento.
+    let next = 0;
+    const worker = async () => {
+      while (next < entries.length) {
+        const e = entries[next++];
+        inFlight.set(e, 0);
+        await putFile(prefix + e.path, e.file, (n) => { inFlight.set(e, n); show(); });
+        inFlight.delete(e);
+        sent += e.file.size;
+        show();
+      }
     };
     try {
-      for (const e of entries) {
-        batch.push(e);
-        size += e.file.size;
-        if (batch.length >= 200 || size >= 256 * 1024 * 1024) await flush();
-      }
-      await flush();
+      await Promise.all(Array.from({ length: Math.min(4, entries.length) }, worker));
       $("subida-texto").textContent = "Separando series…";
       const r = await api(`/studies/${study.id}/scan`, { method: "POST" });
       $("subida-texto").textContent = r.series ? `${r.series} serie${r.series === 1 ? "" : "s"} nueva${r.series === 1 ? "" : "s"}.` : "No llegó ninguna serie nueva.";
       setTimeout(() => ($("subida").hidden = true), 4000);
       refresh();
     } catch (err) {
+      next = entries.length;  // los demás trabajadores no siguen
       $("subida-texto").textContent = `No se pudo copiar: ${err.message}`;
     }
   }

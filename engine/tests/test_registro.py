@@ -46,11 +46,6 @@ def test_atlas_labels_offsets(monkeypatch, tmp_path):
     assert registro.atlas_labels("talairach") == {4: "Left Cerebrum.x"}
 
 
-def test_atlas_endpoint_rejects_unknown_names(monkeypatch, data_dir):
-    from fastapi.testclient import TestClient
-    from app import main
-
-    monkeypatch.setattr(main.watch, "start_thread", lambda: None)
-    with TestClient(main.app) as c:
-        assert c.get("/recursos/atlas/..%2Fetc").status_code == 404
-        assert c.get("/recursos/atlas/otro/etiquetas").status_code == 404
+def test_atlas_endpoint_rejects_unknown_names(api):
+    assert api.get("/recursos/atlas/..%2Fetc").status_code == 404
+    assert api.get("/recursos/atlas/otro/etiquetas").status_code == 404
