@@ -1,30 +1,21 @@
-from fastapi.testclient import TestClient
-
 from app import main
 
 
-def client(monkeypatch):
-    monkeypatch.setattr(main, "_tools", lambda: {"feat": True})
-    monkeypatch.setattr(main.pipeline, "start_worker", lambda: None)
-    monkeypatch.setattr(main.watch, "start_thread", lambda: None)
-    return TestClient(main.app)
-
-
-def test_health(monkeypatch, data_dir):
-    r = client(monkeypatch).get("/health")
+def test_health(monkeypatch, data_dir, api):
+    r = api.get("/health")
     assert r.status_code == 200 and r.json()["ok"] is True
 
 
-def test_cors_allows_pages_and_blocks_others(monkeypatch, data_dir):
-    c = client(monkeypatch)
+def test_cors_allows_pages_and_blocks_others(monkeypatch, data_dir, api):
+    c = api
     ok = c.get("/health", headers={"Origin": "https://fiatimago.github.io"})
     assert ok.headers.get("access-control-allow-origin") == "https://fiatimago.github.io"
     assert c.get("/health", headers={"Origin": "http://localhost:8000"}).status_code == 200
     assert c.post("/studies", headers={"Origin": "https://otro.example"}, json={}).status_code == 403
 
 
-def test_private_network_preflight(monkeypatch, data_dir):
-    r = client(monkeypatch).options("/studies", headers={
+def test_private_network_preflight(monkeypatch, data_dir, api):
+    r = api.options("/studies", headers={
         "Origin": "https://fiatimago.github.io",
         "Access-Control-Request-Method": "POST",
         "Access-Control-Request-Private-Network": "true",
@@ -32,24 +23,24 @@ def test_private_network_preflight(monkeypatch, data_dir):
     assert r.headers.get("access-control-allow-private-network") == "true"
 
 
-def test_study_lifecycle_upload_and_delete(monkeypatch, data_dir, mk_nifti, tmp_path):
-    c = client(monkeypatch)
+def test_study_lifecycle_upload_and_delete(monkeypatch, data_dir, mk_nifti, tmp_path, api):
+    c = api
     sid = c.post("/studies", json={"label": "prueba anonima"}).json()["id"]
     p = mk_nifti(tmp_path / "b.nii.gz", (8, 8, 8, 100))
-    r = c.post(f"/studies/{sid}/files", files=[("files", ("b.nii.gz", p.read_bytes()))],
-               data={"paths": ["x/b.nii.gz"]})
-    assert r.json()["saved"] == 1
-    assert (data_dir / sid / "input" / "x" / "b.nii.gz").is_file()
-    r = c.post(f"/studies/{sid}/files", files=[("files", ("b", b"1"))], data={"paths": ["../fuera"]})
-    assert r.status_code == 400
+    r = c.put(f"/studies/{sid}/input/x/b%20c.nii.gz", data=p.read_bytes())
+    assert r.json() == {"saved": 1, "bytes": p.stat().st_size}
+    assert (data_dir / sid / "input" / "x" / "b c.nii.gz").read_bytes() == p.read_bytes()
+    assert c.put(f"/studies/{sid}/input/..%2Ffuera", data=b"1").status_code == 400
+    assert c.put(f"/studies/{sid}/input/x/..%2F..%2Ffuera", data=b"1").status_code == 400
+    assert not (data_dir / sid / "fuera").exists()
     assert c.get(f"/studies/{sid}/files/..%2Fstudy.json").status_code in (400, 404)
     assert c.delete(f"/studies/{sid}").status_code == 200
     assert not (data_dir / sid).exists()
     assert c.get(f"/studies/{sid}").status_code == 404
 
 
-def test_full_mode_rejects_lesion_and_missing_t1(monkeypatch, data_dir):
-    c = client(monkeypatch)
+def test_full_mode_rejects_lesion_and_missing_t1(monkeypatch, data_dir, api):
+    c = api
     sid = c.post("/studies", json={}).json()["id"]
     r = c.post(f"/studies/{sid}/full", json={"lesion": True})
     assert r.status_code == 422 and "lesión" in r.json()["detail"]
@@ -57,8 +48,8 @@ def test_full_mode_rejects_lesion_and_missing_t1(monkeypatch, data_dir):
     assert r.status_code == 422 and "T1" in r.json()["detail"]
 
 
-def test_watch_rejects_bad_folders(monkeypatch, data_dir, tmp_path):
-    c = client(monkeypatch)
+def test_watch_rejects_bad_folders(monkeypatch, data_dir, tmp_path, api):
+    c = api
     monkeypatch.setattr(main.watch, "poll", lambda *a, **k: 0)
     sid = c.post("/studies", json={}).json()["id"]
     assert c.post(f"/studies/{sid}/watch", json={"path": str(tmp_path / "no")}).status_code == 400
@@ -70,10 +61,10 @@ def test_watch_rejects_bad_folders(monkeypatch, data_dir, tmp_path):
     assert c.delete(f"/studies/{sid}/watch").json()["watch"]["active"] is False
 
 
-def test_series_task_edit(monkeypatch, data_dir):
+def test_series_task_edit(monkeypatch, data_dir, api):
     from app import studies
 
-    c = client(monkeypatch)
+    c = api
     queued = []
     monkeypatch.setattr(main.pipeline, "enqueue", lambda sid, kind, series=None, payload=None: queued.append((kind, series)))
     sid = c.post("/studies", json={}).json()["id"]
@@ -94,8 +85,8 @@ def test_series_task_edit(monkeypatch, data_dir):
     assert c.post(f"/studies/{sid}/series/S11/process").json() == {"queued": True} and queued == [("t1", "S11")]
 
 
-def test_delete_busy_study_keeps_watching(monkeypatch, data_dir, tmp_path):
-    c = client(monkeypatch)
+def test_delete_busy_study_keeps_watching(monkeypatch, data_dir, tmp_path, api):
+    c = api
     monkeypatch.setattr(main.watch, "poll", lambda *a, **k: 0)
     sid = c.post("/studies", json={}).json()["id"]
     c.post(f"/studies/{sid}/watch", json={"path": str(tmp_path)})
@@ -104,16 +95,16 @@ def test_delete_busy_study_keeps_watching(monkeypatch, data_dir, tmp_path):
     assert c.get(f"/studies/{sid}").json()["live"]["watch"]["active"] is True
 
 
-def test_mni_resolution_is_checked(monkeypatch, data_dir):
-    assert client(monkeypatch).get("/recursos/mni?res=7").status_code == 400
+def test_mni_resolution_is_checked(monkeypatch, data_dir, api):
+    assert api.get("/recursos/mni?res=7").status_code == 400
 
 
 def test_windows_path_conversion():
     assert str(main._to_wsl_path(r"C:\Users\x\estudio")) == "/mnt/c/Users/x/estudio"
 
 
-def test_untrusted_host_is_rejected(monkeypatch, data_dir):
-    c = client(monkeypatch)
+def test_untrusted_host_is_rejected(monkeypatch, data_dir, api):
+    c = api
     assert c.get("/studies", headers={"Host": "evil.example"}).status_code == 400
     assert c.get("/studies", headers={"Host": "127.0.0.1:8765"}).status_code == 200
 
@@ -128,3 +119,33 @@ def test_recover_after_restart(monkeypatch, data_dir):
     after = studies.load(meta["id"])
     assert after["status"] == "error" and "reinició" in after["error"]
     assert jobs == [(meta["id"], "S04", "feat")]
+
+
+def test_events_stream_and_informe(api, data_dir):
+    import http.client
+
+    from app import studies
+
+    sid = api.post("/studies", json={}).json()["id"]
+    studies.emit(sid, "series", id="S01")
+    conn = http.client.HTTPConnection("127.0.0.1", api.port, timeout=5)
+    conn.request("GET", f"/studies/{sid}/events", headers={"Origin": "http://localhost:8000"})
+    r = conn.getresponse()
+    assert r.status == 200 and r.getheader("Content-Type").startswith("text/event-stream")
+    assert r.getheader("Access-Control-Allow-Origin") == "http://localhost:8000"
+    got = b""
+    while b"data:" not in got:
+        got += r.fp.readline()
+    assert b'"S01"' in r.fp.readline() + got
+    conn.close()
+    inf = api.get(f"/studies/{sid}/informe")
+    assert inf.status_code == 200 and "attachment" in inf.headers["content-disposition"]
+    assert "BORRADOR DE INFORME" in inf.text
+
+
+def test_errors_are_json(api, data_dir):
+    sid = api.post("/studies", json={}).json()["id"]
+    r = api.post(f"/studies/{sid}/watch", data=b"{no es json", headers={"Content-Type": "application/json"})
+    assert r.status_code == 400 and r.json()["detail"] == "JSON inválido"
+    assert api.get("/no-existe").status_code == 404
+    assert api.request("PUT", "/health").status_code == 405

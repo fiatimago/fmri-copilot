@@ -2776,7 +2776,6 @@ input[type="radio"] {
 }
 
 .proc-side /* Requisitos del motor: los que faltan se abren con la explicación y el comando para copiar */
-.herramientas li { display: block; }
 .req-fila {
   display: flex;
   flex-direction: row-reverse;
@@ -2905,13 +2904,6 @@ input[type="radio"] {
   font-size: var(--fs-sm);
 }
 
-.herramientas li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-direction: row-reverse;
-  gap: var(--sp-2);
-}
 
 .pasos-iniciar {
   padding-left: 1.25rem;
