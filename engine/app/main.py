@@ -83,6 +83,11 @@ def _tools() -> dict:
         "fmriprep": settings.fmriprep_image in images,
         "license": settings.license_path.is_file(),
         "templates": sorted(p.name for p in settings.fsf_dir.glob("*.fsf")),
+        # Plantillas MNI152 de FSL (alineación y fondo del visor) y atlas de etiquetas (nombres de las áreas).
+        "mni": all(p.is_file() for p in (registro.mni_path(1), registro.mni_path(2), registro.mni_mask())),
+        "atlas": all(registro.atlas_image(n).is_file() for n in registro.LABEL_ATLASES),
+        "fmriprep_image": settings.fmriprep_image,
+        "license_path": str(settings.license_path),
     })
     return _health_cache
 

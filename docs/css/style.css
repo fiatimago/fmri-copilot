@@ -2775,7 +2775,96 @@ input[type="radio"] {
   padding-bottom: var(--sp-1);
 }
 
-.proc-side .pasos-iniciar {
+.proc-side /* Requisitos del motor: los que faltan se abren con la explicación y el comando para copiar */
+.herramientas li { display: block; }
+.req-fila {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.req-falta summary {
+  cursor: pointer;
+  list-style: none;
+}
+.req-falta summary::-webkit-details-marker { display: none; }
+.req-falta[open] summary { margin-bottom: var(--sp-1); }
+.req-falta p { margin: 0 0 var(--sp-1); }
+.req-cmd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  background: var(--sheet-inset);
+  border-radius: var(--r-1);
+  padding: var(--sp-1) var(--sp-2);
+}
+.req-cmd code {
+  flex: 1;
+  font-family: var(--font-data);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+/* Pasos del estudio: qué está listo y qué falta */
+.pasos-estudio {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.pasos-estudio ol {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+}
+.pasos-estudio li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-top: 3px solid var(--rule-strong);
+  font-size: var(--fs-sm);
+  color: var(--ink-muted);
+  min-width: 0;
+}
+.pasos-estudio li small {
+  display: block;
+  font-size: var(--fs-xs);
+  color: var(--ink-faint);
+}
+.paso-n {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--r-pill);
+  background: var(--sheet-3);
+  font-family: var(--font-data);
+  font-size: var(--fs-xs);
+}
+.paso-n .icon { width: 0.9rem; height: 0.9rem; }
+.pasos-estudio li[data-estado="ok"] { border-color: var(--st-ok); color: var(--ink); }
+.pasos-estudio li[data-estado="ok"] .paso-n { background: var(--st-ok-bg); color: var(--st-ok); }
+.pasos-estudio li[data-estado="curso"] { border-color: var(--st-run); color: var(--ink-strong); }
+.pasos-estudio li[data-estado="error"] { border-color: var(--st-err); color: var(--ink-strong); }
+.pasos-estudio li[data-estado="error"] .paso-n { background: var(--st-err-bg); color: var(--st-err); }
+.pasos-estudio li[data-estado="info"] { border-color: var(--st-info); color: var(--ink-strong); }
+.pasos-estudio li[aria-current="step"] { background: var(--sheet-2); }
+.pasos-falta {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+.pasos-falta:empty { display: none; }
+@media (max-width: 900px) {
+  .pasos-estudio ol { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+.pasos-iniciar {
   padding-left: 1.1rem;
 }
 

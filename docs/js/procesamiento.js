@@ -71,13 +71,53 @@
   const fileUrl = (rel) => `${MOTOR}/studies/${study.id}/files/${rel.split("/").map(encodeURIComponent).join("/")}`;
 
   // ------------------------------------------------------------------ motor
-  const TOOL_LABEL = {
-    feat: "FSL (feat)",
-    bioimg: "dcm2niix y confounds (bioimg)",
-    docker: "Docker",
-    fmriprep: "Imagen de fMRIPrep",
-    license: "Licencia de FreeSurfer",
-  };
+  // Requisitos del motor: qué hace cada uno, si es imprescindible y cómo revisarlo o arreglarlo en Ubuntu.
+  const REQUISITOS = [
+    { key: "feat", label: "FSL (feat)", para: "en caliente", fix: "echo $FSLDIR && which feat",
+      ayuda: "FSL no está en el PATH del motor. Revisa que ~/.profile cargue FSL (guía de instalación, paso 7)." },
+    { key: "bioimg", label: "dcm2niix y confounds (bioimg)", para: "en caliente", fix: "conda activate bioimg && which dcm2niix",
+      ayuda: "Falta el entorno conda bioimg o dcm2niix (guía de instalación, paso 8)." },
+    { key: "mni", label: "Plantillas MNI152", para: "en caliente", fix: "ls $FSLDIR/data/standard/MNI152_T1_*",
+      ayuda: "Faltan MNI152_T1_1mm/2mm_brain y la máscara en $FSLDIR/data/standard: sin ellas no se alinea al MNI." },
+    { key: "atlas", label: "Atlas de FSL", para: "opcional", fix: "ls $FSLDIR/data/atlases",
+      ayuda: "Faltan los atlas de etiquetas: se procesa igual, pero sin el nombre de las áreas bajo el cursor ni en el informe." },
+    { key: "docker", label: "Docker", para: "completo", fix: "sudo service docker start && docker info",
+      ayuda: "Docker no responde: solo hace falta para el procesamiento completo con fMRIPrep (guía, paso 5)." },
+    { key: "fmriprep", label: "Imagen de fMRIPrep", para: "completo", fix: (t) => `docker pull ${t.fmriprep_image || "nipreps/fmriprep:latest"}`,
+      ayuda: "Falta la imagen de fMRIPrep en Docker (guía, paso 6)." },
+    { key: "license", label: "Licencia de FreeSurfer", para: "completo", fix: (t) => `ls -l ${t.license_path || "~/license.txt"}`,
+      ayuda: "fMRIPrep necesita license.txt de FreeSurfer en esa ruta (guía, paso 10)." },
+  ];
+  let tools = {};
+
+  function renderRequisitos() {
+    const ok = (r) => !!tools[r.key];
+    const row = (r) => {
+      const estado = ok(r) ? "ok" : r.para === "en caliente" ? "error" : "espera";
+      const sello = `<span class="sello" data-estado="${estado}">${ok(r) ? "listo" : "falta"}</span>`;
+      if (ok(r)) return `<li><div class="req-fila">${sello}<span>${r.label}</span></div></li>`;
+      const cmd = typeof r.fix === "function" ? r.fix(tools) : r.fix;
+      return `<li><details class="req-falta"><summary class="req-fila">${sello}<span>${r.label} <span class="hint">· ${r.para}</span></span></summary>
+        <p class="hint">${esc(r.ayuda)}</p>
+        <div class="req-cmd"><code>${esc(cmd)}</code>
+          <button type="button" class="btn-mini" data-copiar="${esc(cmd)}" aria-label="Copiar el comando" title="Copiar">${UI.icon("script")}</button></div>
+      </details></li>`;
+    };
+    const n = (tools.templates || []).length;
+    $("motor-tools").innerHTML = REQUISITOS.map(row).join("") +
+      `<li><div class="req-fila"><span class="sello" data-estado="${n ? "ok" : "error"}">${n}</span><span>Plantillas .fsf</span></div></li>`;
+  }
+
+  $("motor-tools").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-copiar]");
+    if (!b) return;
+    try {
+      await navigator.clipboard.writeText(b.dataset.copiar);
+      UI.toast("Comando copiado: pégalo en la terminal de Ubuntu.");
+    } catch {
+      UI.toast("No se pudo copiar: selecciona el comando a mano.");
+    }
+  });
 
   async function checkMotor() {
     $("motor-url").textContent = MOTOR;
@@ -92,10 +132,8 @@
       UI.setSello($("motor-sello"), "ok", `Conectado · v${h.version}`);
       $("motor-ok").hidden = false;
       $("motor-off").hidden = true;
-      const tools = h.tools || {};
-      $("motor-tools").innerHTML = Object.keys(TOOL_LABEL)
-        .map((k) => `<li><span class="sello" data-estado="${tools[k] ? "ok" : "error"}">${tools[k] ? "listo" : "falta"}</span> ${TOOL_LABEL[k]}</li>`)
-        .join("") + `<li><span class="sello" data-estado="${(tools.templates || []).length ? "ok" : "error"}">${(tools.templates || []).length}</span> Plantillas .fsf</li>`;
+      tools = h.tools || {};
+      renderRequisitos();
       if (!was) {
         loadStudies();
         if (study) refresh().catch(() => {});
@@ -110,9 +148,73 @@
   }
 
   function setEnabled() {
+    renderPasos();
     $("dropzone").setAttribute("aria-disabled", String(!motorOk));
     ["btn-carpeta", "btn-archivos", "btn-ruta"].forEach((id) => ($(id).disabled = !motorOk));
     renderFullControls();
+  }
+
+  // ------------------------------------------------------------------ pasos: qué falta
+  // Franja con el avance del estudio en caliente; el primer paso sin terminar dice qué falta y qué hacer.
+  const EN_CURSO = ["llegando", "convirtiendo", "en_cola", "feat", "alineando", "preparando"];
+
+  function pasos() {
+    const series = (study && study.series) || [];
+    const bolds = series.filter((s) => s.kind === "bold" && s.status !== "omitida");
+    const anat = series.filter((s) => s.kind === "anat" && s.status !== "omitida");
+    const t1 = (study && study.t1) || {};
+    const conPlantilla = bolds.filter((s) => s.design && !s.design.error);
+    const conResultado = bolds.filter((s) => s.result);
+    const alineadas = conResultado.filter((s) => (s.result.views || {}).mni);
+    const faltan = REQUISITOS.filter((r) => r.para === "en caliente" && !tools[r.key]).map((r) => r.label);
+    const errores = (list) => list.filter((s) => ["error", "cancelada"].includes(s.status));
+    return [
+      { titulo: "Motor",
+        estado: !motorOk ? "error" : faltan.length ? "error" : "ok",
+        falta: !motorOk ? "Inicia el motor local (start.bat o ./start.sh) y pulsa Reintentar."
+          : `Falta en el motor: ${faltan.join(", ")}. Abre cada requisito en «Motor local» para ver cómo arreglarlo.` },
+      { titulo: "Series",
+        estado: series.length ? (series.some((s) => s.status === "llegando") ? "curso" : "ok") : "espera",
+        falta: series.some((s) => s.status === "llegando") ? "Siguen llegando archivos de syngo.via."
+          : "Escribe la carpeta de exportación de syngo.via y pulsa Vigilar, o arrastra las series." },
+      { titulo: "T1",
+        estado: t1.status === "lista" ? "ok" : errores(anat).length ? "error" : t1.status === "preparando" || anat.some((s) => EN_CURSO.includes(s.status)) ? "curso" : "espera",
+        falta: errores(anat).length ? `La T1 falló: ${errores(anat)[0].error || "reintenta desde la tabla de Series"}.`
+          : anat.length ? "Preparando la T1 (bet y registro al MNI)…"
+          : "Falta la anatómica T1 (MPRAGE): sin ella los mapas se ven solo sobre la BOLD y no se exporta a DICOM." },
+      { titulo: "Plantillas",
+        estado: !bolds.length ? "espera" : conPlantilla.length === bolds.length ? "ok" : "error",
+        falta: !bolds.length ? "Todavía no llegó ninguna BOLD."
+          : `${bolds.length - conPlantilla.length} BOLD sin plantilla de FEAT: revisa el número de volúmenes o elige la tarea en Series.` },
+      { titulo: "FEAT",
+        estado: !conPlantilla.length ? "espera" : errores(conPlantilla).length ? "error"
+          : conResultado.length >= conPlantilla.length ? "ok" : "curso",
+        falta: errores(conPlantilla).length ? `${errores(conPlantilla).length} serie(s) con error: reintenta desde la tabla de Series.`
+          : `FEAT en ${conResultado.length} de ${conPlantilla.length} BOLD…` },
+      { titulo: "Alineación",
+        estado: !conResultado.length ? "espera" : alineadas.length === conResultado.length ? "ok"
+          : t1.status === "lista" ? "curso" : "espera",
+        falta: t1.status === "lista" ? `Alineando con la T1 y el MNI (${alineadas.length} de ${conResultado.length})…`
+          : "Los mapas se alinean solos cuando llegue la T1." },
+      { titulo: "Revisión",
+        estado: alineadas.length ? "info" : "espera",
+        falta: "Revisa cada mapa en Resultados, exporta a DICOM las que sirvan y descarga el informe borrador." },
+    ];
+  }
+
+  function renderPasos() {
+    const nav = $("avance");
+    nav.hidden = !study;
+    if (!study) return;
+    const list = pasos();
+    const cur = list.findIndex((p) => p.estado !== "ok");
+    const TXT = { ok: "listo", curso: "en curso", error: "falta", espera: "pendiente", info: "ahora" };
+    $("avance-lista").innerHTML = list.map((p, i) =>
+      `<li data-estado="${p.estado}" ${i === cur ? 'aria-current="step"' : ""}>
+        <span class="paso-n">${p.estado === "ok" ? UI.icon("check") : i + 1}</span>
+        <span>${p.titulo}<small>${TXT[p.estado]}</small></span></li>`).join("");
+    const p = list[cur];
+    $("avance-falta").innerHTML = p ? `<strong>${p.estado === "info" ? "Siguiente" : "Qué falta"}:</strong> ${esc(p.falta)}` : "";
   }
 
   // ------------------------------------------------------------------ lista de estudios
