@@ -62,5 +62,5 @@ def from_files(thresh_mni: Path, zstat_mni: Path | None = None, z_thresh: float 
         res = compute(stat or mask, z_thresh - 1e-6, mask if stat else None)
     except (OSError, ValueError):
         return None
-    res["umbral"] = f"clústeres de FEAT, z ≥ {z_thresh:g}"
+    res["umbral"] = f"clústeres de FEAT, z ≥ {z_thresh:g}".replace(".", ",")
     return res

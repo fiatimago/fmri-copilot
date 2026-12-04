@@ -1084,6 +1084,7 @@
       .map((s) => ({ code: s.id, title: `${s.id} · ${shortName(s.description) || s.result.code}`,
         options: [{ id: s.id, label: s.description || s.id, result: s.result, valid: true, serie: s.id, estado: s.status }] }));
     $("sec-resultados").hidden = !list.length;
+    $("btn-informe").href = `${MOTOR}/studies/${study.id}/informe`;
     hot.render(list);
     renderFullResults();
   }

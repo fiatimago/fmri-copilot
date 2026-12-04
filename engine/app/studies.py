@@ -131,6 +131,10 @@ def recover_after_restart() -> list[tuple[str, str, str]]:
             kind = RESUME.get(s.get("status"))
             if kind:
                 jobs.append((meta["id"], s["id"], kind))
+            ex = (s.get("result") or {}).get("export") or {}
+            if ex.get("status") == "exportando":
+                ex.update(status="error", error="El motor se reinició durante la exportación. Vuelve a exportar.")
+                changed = True
         if changed:
             save(meta)
     return jobs
