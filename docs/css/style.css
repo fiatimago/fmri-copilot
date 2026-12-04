@@ -3125,86 +3125,217 @@ input[type="radio"] {
   cursor: not-allowed;
 }
 
-/* NiiVue ajusta el lienzo a su contenedor. 3:1 = tres cortes cuadrados lado a lado, sin franjas vacías */
-.visor {
-  position: relative;
-  aspect-ratio: 3 / 1;
-  max-height: 30rem;
+/* Visor propio (js/visor.js), como el de WSL2: axial grande a la izquierda, coronal y sagital apilados */
+.visor-cuerpo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 15rem;
+  gap: var(--sp-3);
+  align-items: start;
 }
 
-.visor canvas {
+.visor3 {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 6px;
+  height: min(64vh, 34rem);
+  min-height: 22rem;
+}
+
+.visor3-vista {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: #000;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-2);
+  overflow: hidden;
+}
+
+.visor3-ax {
+  grid-row: 1 / span 2;
+}
+
+.visor3-vista canvas {
   display: block;
   width: 100%;
   height: 100%;
-  background: #000;
-  border-radius: var(--r-2);
+  object-fit: contain;
+  cursor: crosshair;
+  touch-action: none;
 }
 
-/* R y L de la convención radiológica, como en el reporte de FEAT */
-.rl {
+.visor3-vista canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Letras de orientación: convención radiológica (R a la izquierda), A/P en el sagital */
+.visor3-letra,
+.visor3-nombre {
   position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
   font-family: var(--font-data);
   font-size: var(--fs-xs);
   font-weight: 700;
-  color: rgba(231, 238, 236, 0.75);
+  color: rgba(231, 238, 236, 0.8);
+  text-shadow: 0 0 3px #000;
   pointer-events: none;
 }
 
-/* Área bajo el cursor (MNI) */
-.visor-cursor {
-  min-height: 1.4em;
+.visor3-letra {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.visor3-letra.izq { left: 7px; }
+.visor3-letra.der { right: 7px; }
+
+.visor3-nombre {
+  bottom: 5px;
+  left: 8px;
+  font-weight: 500;
+  color: rgba(231, 238, 236, 0.5);
+}
+
+.visor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+}
+
+.visor-panel .ctl {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--sp-2);
+  color: var(--ink-muted);
+  font-size: var(--fs-xs);
+}
+
+.visor-panel .ctl b {
+  font-family: var(--font-data);
+  color: var(--ink-strong);
+}
+
+.visor-panel input[type="range"] {
+  width: 100%;
   margin: 0;
+  accent-color: var(--modo);
+}
+
+.visor-panel .chk {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: flex-start;
+  margin-top: var(--sp-2);
+  color: var(--ink);
+  font-size: var(--fs-xs);
+}
+
+.barra-color i {
+  display: block;
+  height: 8px;
+  border-radius: 3px;
+}
+
+.barra-color span {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-data);
+  font-size: var(--fs-xs);
+  color: var(--ink-muted);
+}
+
+.barra-color b {
+  font-weight: 500;
+}
+
+/* Índice de lateralidad: número grande y barra der. ↔ izq., como el visor de WSL2 */
+.li-caja {
+  display: grid;
+  gap: 2px;
+  margin-top: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-2);
+  background: var(--sheet-inset);
+}
+
+.li-tit {
+  font-size: var(--fs-xs);
+  color: var(--ink-muted);
+}
+
+.li-num {
+  font-family: var(--font-data);
+  font-size: 1.6rem;
+  font-weight: 650;
+  color: var(--ink-strong);
+}
+
+.li-barra {
+  position: relative;
+  height: 7px;
+  margin-top: 4px;
+  border-radius: 4px;
+  background: var(--sheet-3);
+}
+
+.li-barra s {
+  position: absolute;
+  left: 50%;
+  top: -1px;
+  width: 1px;
+  height: 9px;
+  background: var(--ink-faint);
+}
+
+.li-barra i {
+  position: absolute;
+  left: -9px;
+  top: -3px;
+  width: 2px;
+  height: 13px;
+  background: var(--sol);
+}
+
+.li-ejes {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--fs-xs);
+  color: var(--ink-faint);
+}
+
+/* Lectura bajo el cursor */
+.visor-cursor {
+  min-height: 2.8em;
+  margin: var(--sp-2) 0 0;
   font-family: var(--font-data);
   font-size: var(--fs-xs);
   color: var(--ink-faint);
+  overflow-wrap: anywhere;
 }
 
 .visor-cursor.activo {
   color: var(--ink);
 }
 
-/* Umbral: en la barra del visor, no sobre la imagen */
-.umbral {
+.visor-aviso {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
-  margin-left: auto;
-  font-family: var(--font-data);
-  font-size: var(--fs-xs);
-  color: var(--ink-muted);
 }
 
-.umbral input[type="range"] {
-  width: 8rem;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--modo);
-}
+@media (max-width: 900px) {
+  .visor-cuerpo {
+    grid-template-columns: minmax(0, 1fr);
+  }
 
-.umbral-escala {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.umbral-escala > span:first-child {
-  min-width: 2.2em;
-  text-align: right;
-  color: var(--ink);
-}
-
-.ley-z {
-  font-style: italic;
-}
-
-.ley-barra {
-  display: inline-block;
-  width: 3.5rem;
-  height: 6px;
-  border-radius: 3px;
-  background: linear-gradient(90deg, rgb(255, 127, 0), rgb(255, 196, 0), rgb(255, 254, 0));
+  .visor3 {
+    height: auto;
+    aspect-ratio: 4 / 3;
+  }
 }
 
 .res-graficos {
