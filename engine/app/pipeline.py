@@ -25,10 +25,10 @@ import time
 from pathlib import Path
 
 from . import fsf as fsfmod
-from . import lateralidad, qc, registro, studies
+from . import lateralidad, paradigma, qc, registro, studies
 from .config import settings
 from .nifti import is_nifti, read_header
-from .series import _bids_key, classify_nifti, guess_code, task_label
+from .series import _bids_key, classify_nifti, find_dicoms, guess_code, task_label
 
 PRIORITY = {"convert": 0, "feat": 1, "t1": 2, "align": 3, "full": 4}
 BOLD_KINDS = ("bold", "bold_preproc")
@@ -398,6 +398,10 @@ def do_convert(sid: str, series_id: str, _payload: dict) -> None:
         status = "omitida"
     changes["status"] = status
     changes["note"] = note
+    # Paradigma que guardó el resonador (solo para avisar si no coincide con el diseño; no cambia FEAT).
+    if kind in BOLD_KINDS and s.get("source") == "dicom":
+        first = find_dicoms(folder / "dicom", limit=1)
+        changes["paradigm_dicom"] = paradigma.from_dicom(first[0]) if first else None
 
     after: dict = {}
 
@@ -503,6 +507,19 @@ def feat_z_thresh(feat_dir: Path) -> float:
         return 2.3
 
 
+def add_paradigm(result: dict, found: dict | None, design: dict) -> None:
+    """Compara el paradigma del DICOM con el diseño; si no coincide, el resultado queda para revisar."""
+    cmp = paradigma.compare(found, design)
+    result["paradigm"] = cmp
+    chk = paradigma.check(cmp)
+    if not chk:
+        return
+    result["checks"] = [c for c in result.get("checks", []) if c.get("key") != "paradigm"] + [chk]
+    if chk["state"] == "warn" and result.get("verdict") == "sirve":
+        result["verdict"] = "revisar"
+        result["reason"] = f"{chk['label']}: {chk['note']}."
+
+
 def build_result(sid: str, code: str, design: dict, feat_dir: Path, conf: str | None, in_mni: bool) -> dict:
     d = studies.study_dir(sid)
     rel = str(feat_dir.relative_to(d))
@@ -546,6 +563,7 @@ def do_feat(sid: str, series_id: str, _payload: dict) -> None:
                         folder / "logs" / "feat.log")
     _time_step(sid, series_id, "feat", time.time() - t0)
     result = build_result(sid, code, design, feat_dir, s.get("confounds"), in_mni)
+    add_paradigm(result, s.get("paradigm_dicom"), design)
     if in_mni:
         try:
             result["peaks"] = registro.peaks(result["clusters"], feat_dir / "thresh_zstat1.nii.gz", None,
@@ -696,6 +714,7 @@ def do_full(sid: str, _series: str | None, payload: dict) -> None:
         with Stage(sid, f"qc:{code}", f"{code} · control de calidad"):
             result = build_result(sid, code, task["design"], feat_dir, conf, in_mni=True)
             result["series"] = task["series"]
+            add_paradigm(result, find_series(studies.load(sid), task["series"]).get("paradigm_dicom"), task["design"])
             if anat_mni.is_file():
                 result["views"]["t1"] = {**result["views"]["mni"], "bg": str(anat_mni.relative_to(d))}
             try:
