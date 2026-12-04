@@ -156,6 +156,8 @@ const progressLabel = document.getElementById("progress-label-inv");
 
 const stageImage = document.getElementById("stage-image");
 const explainerPlayer = document.getElementById("video-player-inv"); // reproductor de los videos explicativos
+// Si Chrome pausa la consola oculta, el paciente sigue viendo el explicativo (ver segundo-plano.js).
+const keepExplainer = window.KeepPlaying(explainerPlayer, { onEnded: handleExplainerEnded });
 const customControls = document.getElementById("custom-controls");
 const restScreen = document.getElementById("rest-screen-inv");
 const btnContinueNext = document.getElementById("btn-continue-next-inv");
@@ -1196,6 +1198,7 @@ btnNextInstance.addEventListener("click", () => {
 let currentExplainerPath = null;
 
 function setExplainerVideo(path) {
+  keepExplainer.release();
   currentExplainerPath = path;
   VideoCache.preload(path);
   explainerPlayer.src = VideoCache.playableUrl(path);
@@ -1241,6 +1244,11 @@ explainerPlayer.addEventListener("play", () => {
 
 explainerPlayer.addEventListener("pause", () => {
   if (currentSegment !== "explainer" || explainerPlayer.ended) return; // el final lo maneja "ended"
+  // Pausa del navegador con la consola oculta: el paciente sigue viendo el explicativo.
+  if (keepExplainer.holdIfHidden()) {
+    clearInterval(presenterSyncInterval);
+    return;
+  }
   isPlaying = false;
   setPlayPauseIcon("▶");
   logPaused();
@@ -1254,16 +1262,19 @@ explainerPlayer.addEventListener("pause", () => {
 
 explainerPlayer.addEventListener("seeked", () => {
   if (currentSegment === "explainer" && presenterChannel) {
-    presenterChannel.postMessage({ type: "seek-explainer", seconds: explainerPlayer.currentTime, force: true });
+    presenterChannel.postMessage({ type: "seek-explainer", seconds: explainerPlayer.currentTime, force: !keepExplainer.consumeResync() });
   }
 });
 
-explainerPlayer.addEventListener("ended", () => {
+explainerPlayer.addEventListener("ended", handleExplainerEnded);
+
+// Fin del explicativo: lo dispara el reproductor o, con la consola oculta, el reloj de segundo-plano.js.
+function handleExplainerEnded() {
   if (currentSegment !== "explainer") return;
   closeLogEntry(true);
   clearInterval(presenterSyncInterval);
   finishExplainer();
-});
+}
 
 // El explicativo terminó: se muestra una pantalla negra (también en la
 // pantalla del paciente). "Continuar a la tarea" la quita y deja la primera

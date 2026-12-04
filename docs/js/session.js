@@ -16,6 +16,8 @@ const repeatCounters = {}; // taskId → última repetición asignada (#1, #2…
 
 // ================== DOM ==================
 const player = document.getElementById("video-player");
+// Si Chrome pausa la consola oculta, el paciente sigue viendo el video (ver segundo-plano.js).
+const keepPlaying = window.KeepPlaying(player, { onEnded: handleVideoEnded });
 
 const addTaskButtons = document.getElementById("add-task-buttons");
 const sequenceList = document.getElementById("sequence-list");
@@ -56,7 +58,7 @@ const HAND_WORD = { derecha: "Derecha", izquierda: "Izquierda" };
 const HAND_SHORT = { derecha: "Der.", izquierda: "Izq." };
 
 function isVideoPlaying() {
-  return !!currentVideoPath && !player.paused && !player.ended;
+  return !!currentVideoPath && ((!player.paused && !player.ended) || keepPlaying.isHeld());
 }
 
 // ================== INSTANCIAS ==================
@@ -189,7 +191,7 @@ function broadcastCurrentState() {
     return;
   }
   postToPresenter({ type: "show-video", src: currentVideoPath });
-  postToPresenter({ type: "seek-video", seconds: player.currentTime, force: true });
+  postToPresenter({ type: "seek-video", seconds: keepPlaying.position(), force: true });
   postToPresenter({ type: isVideoPlaying() ? "play-video" : "pause-video" });
 }
 
@@ -987,6 +989,7 @@ function renderGuion() {
 // Carga un archivo en el reproductor, en pausa. Usa la copia descargada si
 // ya está lista; si no, lo lee desde internet mientras termina la descarga.
 function setVideo(path) {
+  keepPlaying.release();
   if (!path) {
     // Tarea sin video en este idioma o sin subir: el reproductor queda vacío.
     unloadVideo();
@@ -998,6 +1001,7 @@ function setVideo(path) {
 }
 
 function unloadVideo() {
+  keepPlaying.release();
   currentVideoPath = null;
   player.pause();
   player.removeAttribute("src");
@@ -1071,6 +1075,11 @@ player.addEventListener("play", () => {
 player.addEventListener("pause", () => {
   // Al terminar, el navegador también dispara "pause": eso lo maneja "ended".
   if (player.ended) return;
+  // Pausa del navegador con la consola oculta: el paciente sigue viendo el video, no se avisa ni se anota.
+  if (keepPlaying.holdIfHidden()) {
+    clearInterval(presenterSyncInterval);
+    return;
+  }
   logPaused();
   clearInterval(presenterSyncInterval);
   postToPresenter({ type: "seek-video", seconds: player.currentTime, force: true });
@@ -1082,10 +1091,13 @@ player.addEventListener("pause", () => {
 // Si el técnico adelanta/retrocede con la barra del reproductor, la
 // pantalla del paciente salta al mismo punto de inmediato.
 player.addEventListener("seeked", () => {
-  if (currentVideoPath) postToPresenter({ type: "seek-video", seconds: player.currentTime, force: true });
+  if (currentVideoPath) postToPresenter({ type: "seek-video", seconds: player.currentTime, force: !keepPlaying.consumeResync() });
 });
 
-player.addEventListener("ended", () => {
+player.addEventListener("ended", handleVideoEnded);
+
+// Fin del video: lo dispara el reproductor o, con la consola oculta, el reloj de segundo-plano.js.
+function handleVideoEnded() {
   closeLogEntry(true);
   clearInterval(presenterSyncInterval);
   if (currentSegment === "explainer") {
@@ -1097,7 +1109,7 @@ player.addEventListener("ended", () => {
   renderSequence();
   updateNowBar();
   updatePauseButtonState();
-});
+}
 
 player.addEventListener("error", () => {
   if (!currentVideoPath) return;
