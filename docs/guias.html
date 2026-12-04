@@ -36,7 +36,7 @@
     <nav id="indice" class="indice" aria-label="En esta guía"></nav>
   </div>
 
-  <script src="vendor/marked/marked.min.js"></script>
+  <script src="js/markdown.js"></script>
   <script>
     // Las guías se listan en guias/guias.json (el sitio no puede descubrir archivos solo).
     // Para agregar una guía: subir el .md a guias/ y agregar su línea al JSON.
@@ -165,7 +165,7 @@
           const r = await fetch('guias/' + guia.archivo, { cache: 'no-cache' });
           if (!r.ok) throw new Error(r.status + ' ' + r.statusText);
           const md = await r.text();
-          main.innerHTML = marked.parse(md);
+          main.innerHTML = Markdown.parse(md);
           const h1 = main.querySelector('h1');
           const meta = document.createElement('p');
           meta.className = 'meta';
