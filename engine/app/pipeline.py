@@ -384,7 +384,7 @@ def do_convert(sid: str, series_id: str, _payload: dict) -> None:
     code = s["code_manual"] if s.get("code_manual") is not None else guess_code(f"{s.get('description', '')} {item['name']}")
     code = code or None
     changes["code"] = code if kind in BOLD_KINDS else None
-    design = fsfmod.design_for(item["nvols"], item["tr"]) if kind in BOLD_KINDS else None
+    design = fsfmod.design_for(item["nvols"], item["tr"], s.get("template_manual")) if kind in BOLD_KINDS else None
     changes["design"] = design
     conf = None
     if kind == "bold_preproc":
@@ -402,6 +402,7 @@ def do_convert(sid: str, series_id: str, _payload: dict) -> None:
         status = "en_cola"
     else:
         status = "omitida"
+        note = item.get("skip_note")
     changes["status"] = status
     changes["note"] = note
     # Paradigma que guardó el resonador (solo para avisar si no coincide con el diseño; no cambia FEAT).
@@ -576,10 +577,9 @@ def do_feat(sid: str, series_id: str, _payload: dict) -> None:
                                                 feat_dir / "cluster_mask_zstat1.nii.gz")
         except (OSError, subprocess.SubprocessError):
             result["peaks"] = []
-    meta = studies.load(sid)
-    t1 = meta.get("t1") or {}
-    t1_ready = t1.get("status") == "lista" and valid_t1(meta) and valid_t1(meta)["id"] == t1.get("series")
-    status = "alineando" if (not in_mni and t1_ready) else "lista"
+    # Siempre se alinea: con la T1 3D si ya está lista; si no, directo de la BOLD al MNI (y cuando llegue la T1
+    # se vuelve a alinear con ella).
+    status = "lista" if in_mni else "alineando"
     set_series(sid, series_id, status=status, result=result)
     if status == "alineando":
         enqueue(sid, "align", series_id)
@@ -619,14 +619,15 @@ def do_t1(sid: str, series_id: str, _payload: dict) -> None:
 
 
 def do_align(sid: str, series_id: str, _payload: dict) -> None:
+    """Lleva el mapa de FEAT al MNI (y a la T1 3D si la hay). Sin T1 3D va directo de la BOLD al MNI152 con
+    12 grados de libertad, como hace FEAT cuando no tiene estructural: la ubicación es aproximada."""
     meta = studies.load(sid)
     s = find_series(meta, series_id)
     t1 = meta.get("t1") or {}
-    if t1.get("status") != "lista":
-        set_series(sid, series_id, status="lista")
-        return
+    latest = valid_t1(meta)
+    with_t1 = t1.get("status") == "lista" and bool(latest) and latest["id"] == t1.get("series")
     d = studies.study_dir(sid)
-    t1_dir = d / t1["dir"]
+    t1_dir = d / t1["dir"] if with_t1 else None
     feat_dir = d / s["result"]["feat_dir"]
     out = _series_dir(sid, s) / "reg"
     out.mkdir(parents=True, exist_ok=True)
@@ -635,7 +636,7 @@ def do_align(sid: str, series_id: str, _payload: dict) -> None:
     rc = run_cmd(sid, f"{series_id}:align", registro.align_script(feat_dir, t1_dir, out), login=True,
                  log_path=_series_dir(sid, s) / "logs" / "alineacion.log")
     if rc != 0 or not (out / "thresh_MNI.nii.gz").is_file():
-        raise StageError("La alineación a la T1 y al MNI152 no terminó (el resultado sobre la BOLD sigue sirviendo)")
+        raise StageError("La alineación al MNI152 no terminó (el resultado sobre la BOLD sigue sirviendo)")
     try:
         peaks = registro.peaks(s["result"].get("clusters", []), feat_dir / "example_func.nii.gz",
                                out / "func2MNI.mat", out / "clusters_MNI.nii.gz")
@@ -647,16 +648,19 @@ def do_align(sid: str, series_id: str, _payload: dict) -> None:
     def fn(meta):
         ser = find_series(meta, series_id)
         res = ser["result"]
-        res["views"] = {
+        views = {
             "mni": {"bg": "mni", "map": f"{rel}/thresh_MNI.nii.gz", "stat": f"{rel}/zstat_MNI.nii.gz"},
-            "t1": {"bg": f"{t1['dir']}/T1.nii.gz", "map": f"{rel}/thresh_T1.nii.gz", "stat": f"{rel}/zstat_T1.nii.gz"},
             "bold": {"bg": res["views"]["bold"]["bg"], "map": f"{rel}/thresh_bold.nii.gz",
                      "stat": f"{rel}/zstat_bold.nii.gz"},
         }
+        if with_t1:
+            views["t1"] = {"bg": f"{t1['dir']}/T1.nii.gz", "map": f"{rel}/thresh_T1.nii.gz", "stat": f"{rel}/zstat_T1.nii.gz"}
+        res["views"] = views
         res.setdefault("z_thresh", feat_z_thresh(feat_dir))
         res["peaks"] = peaks
-        res["t1_series"] = t1["series"]
-        res["t1_dicom"] = find_series(meta, t1["series"]).get("source") == "dicom"
+        res["align"] = "t1" if with_t1 else "directo"
+        res["t1_series"] = t1["series"] if with_t1 else None
+        res["t1_dicom"] = with_t1 and find_series(meta, t1["series"]).get("source") == "dicom"
         res["li"] = lateralidad.from_files(d / rel / "thresh_MNI.nii.gz", d / rel / "zstat_MNI.nii.gz", res["z_thresh"])
         res.pop("align_error", None)
         ser["status"] = "lista"
@@ -883,7 +887,7 @@ def validate_export(meta: dict, sid: str, series_id: str) -> None:
     if s.get("kind") != "bold" or not res:
         raise ValueError("Solo se exportan las BOLD que ya pasaron por FEAT")
     if "t1" not in (res.get("views") or {}):
-        raise ValueError("Primero hay que alinear el mapa con la T1")
+        raise ValueError("Para exportar hace falta la T1 3D (MPRAGE) alineada: sin ella el mapa solo está en el MNI")
     if not export_source(meta, sid):
         raise ValueError("La T1 no llegó como DICOM: no hay de dónde tomar la geometría ni los datos del estudio")
 

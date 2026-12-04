@@ -117,8 +117,28 @@ TEMPLATES = {20: "100x20.fsf", 30: "150x30.fsf"}
 TEMPLATE_TR = 2.0
 
 
-def design_for(nvols: int, tr: float) -> dict:
-    """Diseño institucional para una serie, o {'error': motivo} si no corresponde a ninguno."""
+def template_seconds(name: str) -> int | None:
+    """Segundos por bloque según el nombre de la plantilla (100x20.fsf → 20)."""
+    m = re.fullmatch(r"(\d+)x(\d+)\.fsf", name or "")
+    return int(m.group(2)) if m and int(m.group(2)) > 0 else None
+
+
+def design_for(nvols: int, tr: float, template: str | None = None) -> dict:
+    """Diseño institucional para una serie, o {'error': motivo} si no corresponde a ninguno.
+
+    Sin `template` se elige por el número de volúmenes. Con `template` (elegida a mano) se usa esa plantilla
+    tal cual: los bloques salen de su duración y del largo de la serie; FEAT corre igual que siempre."""
+    if template:
+        secs = template_seconds(template)
+        if secs is None:
+            return {"error": f"Plantilla desconocida: {template}"}
+        if abs(float(tr) - TEMPLATE_TR) > 0.01:
+            return {"error": f"TR de {tr:g} s: las plantillas son de {TEMPLATE_TR:g} s"}
+        blocks = int(nvols * TEMPLATE_TR // secs)
+        if blocks < 2:
+            return {"error": f"{nvols} volúmenes no alcanzan para dos bloques de {secs} s"}
+        return {"numBlocks": blocks, "blockSeconds": secs, "npts": nvols, "tr": TEMPLATE_TR,
+                "template": template, "manual": True}
     if nvols not in DESIGN_BY_NVOLS:
         return {"error": f"{nvols} volúmenes: no corresponde a 100x20 (100 o 60 vol.) ni a 150x30 (150 vol.)"}
     if abs(float(tr) - TEMPLATE_TR) > 0.01:

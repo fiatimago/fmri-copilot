@@ -136,6 +136,9 @@ def classify_nifti(path: Path) -> dict:
             item["kind"] = "anat"
         elif max(hdr["voxel_mm"]) <= 1.3 and min(hdr["shape"][:3]) >= 128:
             item["kind"] = "anat"
+        elif ANAT_HINT.search(label):
+            item["skip_note"] = (f"T1 en 2D (cortes de {max(hdr['voxel_mm']):.1f} mm): no sirve para alinear; "
+                                 "los mapas van directo de la BOLD al MNI")
     return item
 
 

@@ -175,19 +175,25 @@ def edit_series(req: Request, sid: str, series_id: str):
     body = req.json()
     if s.get("status") in RUNNING:
         raise HTTPError(409, "La serie se está procesando")
-    if "code" not in body:
-        raise HTTPError(422, "Falta la tarea")
-    code = body["code"] or ""
-    if code and code not in TASK_CODES:
-        raise HTTPError(422, "Tarea desconocida")
+    if "code" not in body and "template" not in body:
+        raise HTTPError(422, "Falta la tarea o la plantilla")
     if s.get("kind") not in pipeline.BOLD_KINDS:
         raise HTTPError(422, "Solo las BOLD tienen tarea")
-    design = design_for(s["nvols"], s["tr"])
-    changed = (code or None) != s.get("code")
+    code = (body["code"] or "") if "code" in body else (s.get("code_manual") if s.get("code_manual") is not None else s.get("code") or "")
+    if code and code not in TASK_CODES:
+        raise HTTPError(422, "Tarea desconocida")
+    # Plantilla: "" = automática (por el número de volúmenes); si no, una de las .fsf institucionales.
+    template = (body["template"] or None) if "template" in body else s.get("template_manual")
+    if template and not (settings.fsf_dir / template).is_file():
+        raise HTTPError(422, "Plantilla desconocida")
+    design = design_for(s["nvols"], s["tr"], template)
+    changed = (code or None) != s.get("code") or design != s.get("design")
 
     def fn(m):
         ser = pipeline.find_series(m, series_id)
-        ser.update(code=code or None, code_manual=code, design=design)
+        ser.update(code=code or None, design=design, template_manual=template)
+        if "code" in body:
+            ser["code_manual"] = code
         if design.get("error"):
             ser.update(status="pendiente", note=design["error"])
         elif changed or ser.get("status") in ("pendiente", "error", "cancelada"):
@@ -235,8 +241,6 @@ def realign_series(req: Request, sid: str, series_id: str):
         raise HTTPError(409, "La serie se está procesando")
     if s.get("kind") != "bold" or not s.get("result"):
         raise HTTPError(422, "Solo se alinean las BOLD que ya pasaron por FEAT")
-    if (meta.get("t1") or {}).get("status") != "lista":
-        raise HTTPError(422, "Falta la T1 preparada")
     pipeline.set_series(sid, series_id, status="alineando")
     pipeline.enqueue(sid, "align", series_id)
     return {"queued": True}

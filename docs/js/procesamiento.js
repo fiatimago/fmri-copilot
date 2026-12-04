@@ -178,10 +178,13 @@
         falta: series.some((s) => s.status === "llegando") ? "Siguen llegando archivos de syngo.via."
           : "Escribe la carpeta de exportación de syngo.via y pulsa Vigilar, o arrastra las series." },
       { titulo: "T1",
-        estado: t1.status === "lista" ? "ok" : errores(anat).length ? "error" : t1.status === "preparando" || anat.some((s) => EN_CURSO.includes(s.status)) ? "curso" : "espera",
+        // Sin T1 3D no se frena nada: los mapas van directo al MNI (aproximado) y se sigue.
+        estado: t1.status === "lista" ? "ok" : errores(anat).length ? "error"
+          : t1.status === "preparando" || anat.some((s) => EN_CURSO.includes(s.status)) ? "curso"
+          : alineadas.length ? "sin" : "espera",
         falta: errores(anat).length ? `La T1 falló: ${errores(anat)[0].error || "reintenta desde la tabla de Series"}.`
           : anat.length ? "Preparando la T1 (bet y registro al MNI)…"
-          : "Falta la anatómica T1 (MPRAGE): sin ella los mapas se ven solo sobre la BOLD y no se exporta a DICOM." },
+          : "Falta la anatómica T1 3D (MPRAGE): sin ella los mapas van directo de la BOLD al MNI (aproximado) y no se exportan a DICOM." },
       { titulo: "Plantillas",
         estado: !bolds.length ? "espera" : conPlantilla.length === bolds.length ? "ok" : "error",
         falta: !bolds.length ? "Todavía no llegó ninguna BOLD."
@@ -192,10 +195,8 @@
         falta: errores(conPlantilla).length ? `${errores(conPlantilla).length} serie(s) con error: reintenta desde la tabla de Series.`
           : `FEAT en ${conResultado.length} de ${conPlantilla.length} BOLD…` },
       { titulo: "Alineación",
-        estado: !conResultado.length ? "espera" : alineadas.length === conResultado.length ? "ok"
-          : t1.status === "lista" ? "curso" : "espera",
-        falta: t1.status === "lista" ? `Alineando con la T1 y el MNI (${alineadas.length} de ${conResultado.length})…`
-          : "Los mapas se alinean solos cuando llegue la T1." },
+        estado: !conResultado.length ? "espera" : alineadas.length === conResultado.length ? "ok" : "curso",
+        falta: `Alineando al MNI${t1.status === "lista" ? " con la T1" : ""} (${alineadas.length} de ${conResultado.length})…` },
       { titulo: "Revisión",
         estado: alineadas.length ? "info" : "espera",
         falta: "Revisa cada mapa en Resultados, exporta a DICOM las que sirvan y descarga el informe borrador." },
@@ -207,8 +208,8 @@
     nav.hidden = !study;
     if (!study) return;
     const list = pasos();
-    const cur = list.findIndex((p) => p.estado !== "ok");
-    const TXT = { ok: "listo", curso: "en curso", error: "falta", espera: "pendiente", info: "ahora" };
+    const cur = list.findIndex((p) => !["ok", "sin"].includes(p.estado));
+    const TXT = { ok: "listo", curso: "en curso", error: "falta", espera: "pendiente", info: "ahora", sin: "sin T1 3D" };
     $("avance-lista").innerHTML = list.map((p, i) =>
       `<li data-estado="${p.estado}" ${i === cur ? 'aria-current="step"' : ""}>
         <span class="paso-n">${p.estado === "ok" ? UI.icon("check") : i + 1}</span>
@@ -543,7 +544,7 @@
     }
     const [estado, texto] = ESTADO[s.status] || ["apagado", s.status];
     const extra = s.status === "llegando" && s.nfiles ? ` · ${s.nfiles}` : "";
-    const msg = s.error || (s.status === "pendiente" ? s.note : "");
+    const msg = s.error || (["pendiente", "omitida"].includes(s.status) ? s.note : "");
     const retry = ["error", "cancelada"].includes(s.status)
       ? `<button type="button" class="btn-mini" data-reintentar="${esc(s.id)}" aria-label="Reintentar ${esc(s.id)}" title="Reintentar">${UI.icon("refresh")}</button>`
       : "";
@@ -559,6 +560,7 @@
     const bolds = series.filter((s) => s.kind === "bold" || s.kind === "bold_preproc");
     const done = bolds.filter((s) => s.status === "lista").length;
     $("series-resumen").textContent = `${bolds.length} BOLD · ${done} lista${done === 1 ? "" : "s"}`;
+    if (document.activeElement && document.activeElement.matches("#series-body select:not(:disabled)")) return;
     const focused = document.activeElement && document.activeElement.closest("#series-body") ? document.activeElement.dataset.key : null;
     $("series-body").innerHTML = series
       .map((s) => {
@@ -571,7 +573,7 @@
         const parAviso = par && par.match === false
           ? ` <span class="sello" data-estado="espera" title="El DICOM trae ${esc(par.dicom_text)}; el diseño es ${esc(par.design_text)}">paradigma distinto</span>`
           : "";
-        const plantilla = d && d.template ? `<span class="chip">${esc(d.template.replace(".fsf", ""))}</span>${parAviso}` : `<span class="hint">—</span>`;
+        const plantilla = isBold ? `${plantillaSel(s, running)}${parAviso}` : `<span class="hint">—</span>`;
         const vols = s.status === "llegando" ? `<span class="hint">${s.nfiles || 0} arch.</span>` : s.nvols != null ? s.nvols : "—";
         const cls = s.status === "omitida" ? "omitida" : "";
         return `<tr data-id="${esc(s.id)}" class="${cls}">
@@ -588,6 +590,33 @@
       if (el) el.focus();
     }
   }
+
+  // Plantilla de FEAT: automática por el número de volúmenes, o una elegida a mano (FEAT vuelve a correr).
+  function plantillaSel(s, running) {
+    const d = s.design || {};
+    const auto = !s.template_manual && d.template ? ` (${d.template.replace(".fsf", "")})` : "";
+    const names = [...new Set([...(tools.templates || []), ...(s.template_manual ? [s.template_manual] : [])])];
+    const opts = [`<option value="">Automática${auto}</option>`]
+      .concat(names.map((t) => `<option value="${esc(t)}" ${s.template_manual === t ? "selected" : ""}>${esc(t.replace(".fsf", ""))}</option>`));
+    const off = running || !s.nvols || !motorOk;
+    return `<select class="sel-plantilla" data-plantilla="${esc(s.id)}" ${off ? "disabled" : ""}
+      aria-label="Plantilla de FEAT de ${esc(s.id)}">${opts.join("")}</select>`;
+  }
+
+  $("series-body").addEventListener("change", async (e) => {
+    const sel = e.target.closest("[data-plantilla]");
+    if (!sel) return;
+    sel.disabled = true;
+    try {
+      await api(`/studies/${study.id}/series/${sel.dataset.plantilla}`, {
+        method: "PATCH", body: JSON.stringify({ template: sel.value }) });
+      UI.toast(sel.value ? `Plantilla ${sel.value.replace(".fsf", "")}: FEAT vuelve a correr.` : "Plantilla automática.");
+    } catch (err) {
+      UI.toast(err.message);
+    }
+    sel.blur();
+    refresh();
+  });
 
   function fmtTime(t) {
     const s = String(t).replace(/\D/g, "");
@@ -836,7 +865,7 @@
         ${ESPACIOS.map(([k, l]) => {
           const ok = !!views[k];
           return `<button type="button" class="seg-btn${k === space ? " active" : ""}" data-espacio="${k}" aria-pressed="${k === space}"
-            ${ok ? "" : `disabled title="${k === "bold" ? "" : "Se alinea cuando llega la T1"}"`}>${l}</button>`;
+            ${ok ? "" : `disabled title="${k === "bold" ? "" : r.align === "directo" && k === "t1" ? "Necesita una T1 3D (MPRAGE)" : "Se alinea cuando llega la T1"}"`}>${l}</button>`;
         }).join("")}
       </div>`;
       const zt = r.z_thresh || 2.3;
@@ -857,6 +886,9 @@
             <button type="button" class="btn-ghost btn-sm" data-realinear="${esc(opt.serie)}">${UI.icon("refresh")} Volver a alinear</button></p>`
         : "";
 
+      const directo = r.align === "directo"
+        ? `<p class="hint visor-aviso">${UI.icon("info")} Sin T1 3D (MPRAGE): el mapa se llevó directo de la BOLD al MNI, como FEAT sin imagen estructural. La ubicación en el atlas es aproximada; no hay vista Anatómica ni exportación a DICOM.</p>`
+        : "";
       host.innerHTML = `${tabs}
         <div class="res" role="tabpanel">
           <div class="res-head">
@@ -890,7 +922,7 @@
               <p class="visor-cursor" id="${key}-cursor" aria-live="polite"></p>
             </div>
           </div>
-          ${realinear}
+          ${realinear}${directo}
           ${r.align_error ? `<p class="hint">${UI.icon("alert")} ${esc(r.align_error)}</p>` : ""}
           <div class="res-graficos">
             <figure><figcaption>Movimiento</figcaption>${motionChart(r)}</figure>
@@ -1101,7 +1133,7 @@
       return `<a class="btn-ghost btn-sm" href="${fileUrl(ex.zip)}" download>${UI.icon("download")} DICOM (.zip)</a>`;
     }
     if (ex.status === "exportando") return `<button type="button" class="btn-ghost btn-sm" disabled>Exportando a DICOM…</button>`;
-    const why = !(r.views || {}).t1 ? "Necesita la T1 alineada" : !r.t1_dicom ? "La T1 no llegó como DICOM" : "";
+    const why = !(r.views || {}).t1 ? "Necesita la T1 3D (MPRAGE) alineada" : !r.t1_dicom ? "La T1 no llegó como DICOM" : "";
     const err = ex.status === "error" ? `<span class="field-error">${esc(ex.error || "No se pudo exportar")}</span>` : "";
     return `<button type="button" class="btn-ghost btn-sm" data-exportar="${esc(opt.serie)}" ${why ? `disabled title="${why}"` : ""}>
       ${UI.icon("upload")} Exportar a DICOM</button>${err}`;
