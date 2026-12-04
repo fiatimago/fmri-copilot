@@ -463,7 +463,11 @@
         // Solo el tipo: la tarea ya se lee en el nombre de la serie.
         const tipo = isBold ? "BOLD" : s.kind === "anat" ? "Anatómica" : "—";
         const d = s.design;
-        const plantilla = d && d.template ? `<span class="chip">${esc(d.template.replace(".fsf", ""))}</span>` : `<span class="hint">—</span>`;
+        const par = s.result && s.result.paradigm;
+        const parAviso = par && par.match === false
+          ? ` <span class="sello" data-estado="espera" title="El DICOM trae ${esc(par.dicom_text)}; el diseño es ${esc(par.design_text)}">paradigma distinto</span>`
+          : "";
+        const plantilla = d && d.template ? `<span class="chip">${esc(d.template.replace(".fsf", ""))}</span>${parAviso}` : `<span class="hint">—</span>`;
         const vols = s.status === "llegando" ? `<span class="hint">${s.nfiles || 0} arch.</span>` : s.nvols != null ? s.nvols : "—";
         const cls = s.status === "omitida" ? "omitida" : "";
         return `<tr data-id="${esc(s.id)}" class="${cls}">
