@@ -4,6 +4,20 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Modo servidor con FMRI_PYTHON (p. ej. un entorno de conda): se usa ese Python tal cual, sin venv ni pip, y FSL
+# sale de FMRI_FSLDIR. El motor lee engine/.env por su cuenta.
+env_val() { [ -f .env ] && tr -d '\r' < .env | sed -n "s/^$1=//p" | tail -n 1 | sed -e 's/^["'\'']//' -e 's/["'\'']$//' -e "s#^~/#$HOME/#" || true; }
+if [ "$(env_val FMRI_MODE)" = "servidor" ] && [ -n "$(env_val FMRI_PYTHON)" ]; then
+  PY="$(env_val FMRI_PYTHON)"
+  [ -x "$PY" ] || { echo "No existe el Python de FMRI_PYTHON: $PY (revisa engine/.env)"; exit 1; }
+  "$PY" -c "import pydicom" 2>/dev/null || {
+    echo "A $PY le falta pydicom. Crea el entorno con: conda create -n fmri-motor -c conda-forge --override-channels python=3.11 pydicom"
+    exit 1
+  }
+  echo ">>> Motor de fMRI Copilot (servidor) en el puerto $(env_val FMRI_PORT)"
+  exec "$PY" -m app.main
+fi
+
 # FSL y demás variables del equipo: ~/.profile y el entorno de la guía de instalación
 # (~/programas/config/local.sh y entorno.sh, que normalmente carga ~/.bashrc).
 set +u
@@ -11,7 +25,7 @@ set +u
 [ -f "$HOME/programas/config/local.sh" ] && source "$HOME/programas/config/local.sh" >/dev/null 2>&1 || true
 [ -f "$HOME/programas/config/entorno.sh" ] && source "$HOME/programas/config/entorno.sh" >/dev/null 2>&1 || true
 set -u
-if [ -f .env ]; then set -a; source <(tr -d '\r' < .env | grep -E '^FMRI_[A-Z_]+=' | sed 's/^\(FMRI_[A-Z_]*\)=~\//\1=$HOME\//'); set +a; fi
+if [ -f .env ]; then set -a; source <(tr -d '\r' < .env | grep -E '^FMRI_[A-Z_]+=' | grep -v '^FMRI_USERS=' | sed 's/^\(FMRI_[A-Z_]*\)=~\//\1=$HOME\//'); set +a; fi
 
 VENV="${FMRI_VENV:-$HOME/.fmri-copilot/venv}"
 if [ ! -x "$VENV/bin/python" ]; then

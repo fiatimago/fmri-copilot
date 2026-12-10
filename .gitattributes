@@ -2,3 +2,4 @@
 *.bat text eol=crlf
 *.fsf text eol=lf
 engine/.env* text eol=lf
+engine/deploy/* text eol=lf

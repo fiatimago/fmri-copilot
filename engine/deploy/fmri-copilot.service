@@ -1,0 +1,18 @@
+# Plantilla para TI (no se instala sola): deja el motor encendido al reiniciar el servidor.
+# Reemplazar USUARIO, copiar a /etc/systemd/system/ y:  systemctl enable --now fmri-copilot
+# Con esto activo no se usa server.sh.
+[Unit]
+Description=Motor de fMRI Copilot
+After=network.target
+
+[Service]
+User=USUARIO
+WorkingDirectory=/home/USUARIO/fmri-copilot/app/engine
+ExecStart=/home/USUARIO/fmri-copilot/app/engine/start.sh
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
