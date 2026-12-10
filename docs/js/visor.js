@@ -275,7 +275,8 @@
     const views = VISTAS.map((v, idx) => {
       const el = host.children[idx];
       const canvas = el.querySelector("canvas");
-      return { ...v, canvas, ctx: canvas.getContext("2d"), w: 0, h: 0, img: null };
+      // Tamaño en píxeles: w × h2 (h y v son los ejes de la vista: no se pisan).
+      return { ...v, canvas, ctx: canvas.getContext("2d"), w: 0, h2: 0, img: null };
     });
 
     // Columna/fila → mm. Convención radiológica: la derecha del paciente (x mayor) a la izquierda.
