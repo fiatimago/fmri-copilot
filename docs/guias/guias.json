@@ -8,6 +8,14 @@
     "fecha": "2026-10"
   },
   {
+    "id": "instalacion-servidor",
+    "grupo": "Preparar el equipo",
+    "titulo": "Instalación en el servidor",
+    "archivo": "instalacion_servidor.md",
+    "version": "v1",
+    "fecha": "2026-12"
+  },
+  {
     "id": "entrevista",
     "grupo": "Antes del estudio",
     "titulo": "Entrevista y guion al paciente",

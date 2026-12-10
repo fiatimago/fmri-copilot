@@ -13,7 +13,7 @@ Publicada en: **https://fiatimago.github.io/fmri-copilot/**
 ## Alcance y limitaciones
 
 - Es una **herramienta interna de presentación de estímulos y apoyo al procesamiento**. No es un dispositivo médico ni software de diagnóstico.
-- El sitio no guarda datos de pacientes. El **motor local** procesa los estudios en el mismo equipo (escucha solo en `127.0.0.1`) y guarda sus archivos fuera del repositorio; nada sale del equipo.
+- El sitio no guarda datos de pacientes. El **motor local** procesa los estudios en el mismo equipo (escucha solo en `127.0.0.1`) y guarda sus archivos fuera del repositorio; nada sale del equipo. En el **modo servidor** (opcional), los estudios se suben al servidor donde corre el motor.
 - **El inicio de cada tarea es manual** (botón ▶ o barra espaciadora). No se sincroniza con el pulso de disparo del resonador.
 - **Si se pausa una tarea durante la adquisición, sus tiempos dejan de coincidir con el diseño del análisis** (archivo `.fsf` de FEAT). El reporte de la sesión deja constancia de cada pausa con la hora y el segundo del paradigma en que ocurrió.
 
@@ -260,7 +260,16 @@ La primera vez crea su entorno de Python en `~/.fmri-copilot/venv`. Escucha en `
 
 **Configurar:** copia `engine/.env.example` a `engine/.env` (ignorado por git) y ajusta rutas, núcleos y memoria. Los estudios se guardan en `~/fmri-copilot/estudios/` (fuera del repo; se cambia con `FMRI_DATA_DIR`).
 
-**Seguridad:** solo escucha en `127.0.0.1` y solo acepta peticiones de `https://fiatimago.github.io` y `http://localhost:*` / `http://127.0.0.1:*`. La primera vez Chrome puede pedir permiso para que la página use la red local: hay que permitirlo.
+**Seguridad (modo local):** solo escucha en `127.0.0.1` y solo acepta peticiones de `https://fiatimago.github.io` y `http://localhost:*` / `http://127.0.0.1:*`. La primera vez Chrome puede pedir permiso para que la página use la red local: hay que permitirlo.
+
+### Modo servidor
+
+Con `FMRI_MODE=servidor` en `engine/.env`, el motor corre en un servidor Linux y los PCs lo usan solo con el navegador: el mismo puerto entrega la página y la API, y todo pide **iniciar sesión**. Hace únicamente el modo rápido (sin fMRIPrep ni carpeta vigilada: las series se arrastran).
+
+- **Encender y apagar:** `engine/server.sh start | stop | restart | status | logs`, sin `sudo`.
+- **Usuarios:** en `.env`, con la clave en hash (`python -m app.hashpass`).
+- **Seguridad:** solo atiende las direcciones de `FMRI_ALLOWED_HOSTS`, rechaza peticiones de otros sitios y frena los intentos fallidos. Es http sin cifrar: **solo datos anonimizados** hasta tener HTTPS y autorización.
+- **Instalación:** guía **Instalación en el servidor** (en Guías).
 
 La guía **Procesamiento automático** (en Guías) explica el uso paso a paso y las diferencias con la guía manual.
 
