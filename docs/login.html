@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Iniciar sesión — fMRI Copilot</title>
+  <link rel="icon" type="image/png" href="/assets/favicon-64.png">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+
+<body>
+  <!-- Solo la usa el modo servidor del motor (engine/app/auth.py): se carga sin sesión, así que no depende de js/. -->
+  <main class="entrar">
+    <form class="hoja" id="form-entrar" method="post">
+      <div class="hoja-body stack">
+        <div class="entrar-marca">
+          <img src="/assets/logo-128.png" alt="" width="48" height="48">
+          <h1>fMRI Copilot</h1>
+        </div>
+        <div class="field">
+          <label class="field-label" for="usuario">Usuario</label>
+          <input type="text" id="usuario" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required autofocus>
+        </div>
+        <div class="field">
+          <label class="field-label" for="clave">Clave</label>
+          <input type="password" id="clave" autocomplete="current-password" maxlength="256" required>
+        </div>
+        <p class="field-error" id="entrar-error" role="alert"></p>
+        <button type="submit" class="btn-primary" id="btn-entrar">Entrar</button>
+        <p class="hint">Prototipo de investigación. Uso interno del servicio.</p>
+      </div>
+    </form>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      // Vuelve a la página que se quería abrir, solo si es de este mismo sitio.
+      function destino() {
+        try {
+          const u = new URL(new URLSearchParams(location.search).get("volver") || "/", location.origin);
+          if (u.origin === location.origin && u.pathname !== "/login.html") return u.pathname;
+        } catch (e) { /* ruta rara: al inicio */ }
+        return "/";
+      }
+      $("form-entrar").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        $("btn-entrar").disabled = true;
+        $("entrar-error").textContent = "";
+        try {
+          const r = await fetch("/login", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ usuario: $("usuario").value.trim(), clave: $("clave").value }),
+          });
+          if (r.ok) return location.replace(destino());
+          const data = await r.json().catch(() => ({}));
+          $("entrar-error").textContent = data.detail || "No se pudo entrar.";
+        } catch (err) {
+          $("entrar-error").textContent = "El servidor no responde.";
+        }
+        $("btn-entrar").disabled = false;
+        $("clave").select();
+      });
+    })();
+  </script>
+</body>
+
+</html>

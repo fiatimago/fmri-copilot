@@ -22,17 +22,19 @@
         <!-- ===== Estado del motor ===== -->
         <section class="hoja proc-motor" aria-labelledby="h-motor">
           <div class="hoja-head">
-            <h2 id="h-motor">Motor local</h2>
+            <h2 id="h-motor">Motor <span data-solo="local">local</span><span data-solo="servidor">del servidor</span></h2>
             <span class="sello" id="motor-sello" data-estado="apagado">Buscando…</span>
           </div>
           <div class="hoja-body">
             <div id="motor-ok" hidden>
               <ul class="herramientas" id="motor-tools"></ul>
-              <p class="hint">Los datos se procesan en este equipo (<code id="motor-url"></code>) y no salen de él.</p>
+              <p class="hint" data-solo="local">Los datos se procesan en este equipo (<code id="motor-url"></code>) y no salen de él.</p>
+              <p class="hint" data-solo="servidor">Los datos se suben y se procesan en el servidor. <span id="motor-disco"></span></p>
             </div>
             <div id="motor-off" hidden>
-              <p>El motor no responde en <code id="motor-url-off"></code>. Para iniciarlo:</p>
-              <ol class="pasos-iniciar">
+              <p data-solo="servidor">El servidor no responde. Revisa la red o avisa a quien lo administra.</p>
+              <p data-solo="local">El motor no responde en <code id="motor-url-off"></code>. Para iniciarlo:</p>
+              <ol class="pasos-iniciar" data-solo="local">
                 <li>En Windows, abre la carpeta <code>engine</code> del repositorio y haz doble clic en
                   <strong>start.bat</strong>. <span class="hint">O en la terminal de Ubuntu:</span>
                   <code>cd fmri-copilot/engine &amp;&amp; ./start.sh</code></li>
@@ -52,7 +54,7 @@
         <!-- ===== Estudios en el motor ===== -->
         <section class="hoja proc-lista" aria-labelledby="h-estudios">
           <div class="hoja-head">
-            <h2 id="h-estudios">Estudios en este equipo</h2>
+            <h2 id="h-estudios">Estudios en <span data-solo="local">este equipo</span><span data-solo="servidor">el servidor</span></h2>
             <button type="button" class="btn-mini" id="btn-refrescar" aria-label="Actualizar la lista">
               <svg class="icon" aria-hidden="true"><use href="#refresh"/></svg></button>
           </div>
@@ -65,6 +67,16 @@
       </aside>
 
       <div class="proc-main">
+
+        <div class="aviso" data-tipo="espera" data-solo="servidor">
+          <svg class="icon" aria-hidden="true"><use href="#alert"/></svg>
+          <span><strong>Prototipo de investigación.</strong> El resultado requiere revisión del radiólogo. No uses el
+            nombre del paciente en la etiqueta.</span>
+        </div>
+        <div class="aviso" data-tipo="error" id="aviso-disco" role="status" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#alert"/></svg>
+          <span id="aviso-disco-texto"></span>
+        </div>
 
         <!-- ===== Pasos: qué falta ===== -->
         <nav class="pasos-estudio" id="avance" aria-label="Avance del estudio" hidden>
@@ -84,7 +96,9 @@
                 <label class="field-label" for="estudio-etiqueta">Etiqueta</label>
                 <input type="text" id="estudio-etiqueta" maxlength="60" placeholder="Código, no el nombre del paciente">
               </div>
-              <div class="field">
+              <p class="hint" data-solo="servidor">Arrastra a la zona punteada la carpeta o los archivos de cada serie:
+                cada una se procesa sola al terminar de subir.</p>
+              <div class="field" data-solo="local">
                 <label class="field-label" for="ruta-local">Carpeta de exportación de syngo.via</label>
                 <div class="fila-campo">
                   <input type="text" id="ruta-local" placeholder="C:\Users\…\estudios\fmri\NAME\validacion"
@@ -105,7 +119,7 @@
             <div class="dropzone dropzone-compacta" id="dropzone" tabindex="0" role="button"
               aria-label="Agregar series: arrastra una carpeta o archivos">
               <svg class="icon" aria-hidden="true"><use href="#upload"/></svg>
-              <span>O arrastra aquí series o carpetas</span>
+              <span><span data-solo="local">O arrastra</span><span data-solo="servidor">Arrastra</span> aquí series o carpetas</span>
               <span class="fila-acciones">
                 <button type="button" class="btn-ghost btn-sm" id="btn-carpeta">Carpeta</button>
                 <button type="button" class="btn-ghost btn-sm" id="btn-archivos">Archivos</button>

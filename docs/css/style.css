@@ -166,6 +166,12 @@ body[data-modo="guias"] { --modo: var(--modo-guias); }
   padding: 0;
 }
 
+/* Textos propios de cada modo del motor (js/nav.js marca <html data-motor="servidor">) */
+html[data-motor="servidor"] [data-solo="local"],
+html:not([data-motor="servidor"]) [data-solo="servidor"] {
+  display: none !important;
+}
+
 [hidden] {
   display: none !important;
 }
@@ -657,6 +663,7 @@ kbd {
 }
 
 input[type="number"],
+input[type="password"],
 input[type="text"],
 input[type="search"],
 select,
@@ -3767,5 +3774,51 @@ input[type="radio"] {
   .res-datos,
   .estudio-campos {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ---- Modo servidor: inicio de sesión y barra ------------------------------ */
+.entrar {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: var(--sp-4);
+}
+
+.entrar form {
+  width: min(22rem, 100%);
+}
+
+.entrar-marca {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.entrar-marca h1 {
+  margin: 0;
+  font-size: var(--fs-xl);
+}
+
+.entrar .btn-primary {
+  justify-content: center;
+}
+
+.nav-fin {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-left: auto;
+}
+
+.nav-aviso,
+.nav-aviso:visited {
+  color: var(--st-wait);
+  font-size: var(--fs-sm);
+}
+
+@media (max-width: 1100px) {
+  .nav-aviso {
+    display: none;
   }
 }

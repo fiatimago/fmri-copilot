@@ -21,7 +21,7 @@
       <div>
         <h1>fMRI Copilot</h1>
         <p>Presenta los paradigmas al paciente desde la sala de control, deja registro de lo que pasó en
-          cada tarea y procesa el estudio en este mismo equipo.</p>
+          cada tarea y procesa el estudio en <span data-solo="local">este mismo equipo</span><span data-solo="servidor">el servidor</span>.</p>
         <div class="inicio-estado">
           <span class="sello" data-estado="apagado" id="version-sello">Versión —</span>
           <span>No es dispositivo médico ni software de diagnóstico.</span>
@@ -52,8 +52,10 @@
         <a class="modo" href="procesamiento.html">
           <svg class="icon" aria-hidden="true"><use href="#cpu"/></svg>
           <span class="modo-nombre">Procesamiento</span>
-          <span class="modo-desc">Arrastra el estudio y corre FEAT (o fMRIPrep + FEAT) con el motor local. Los
+          <span class="modo-desc" data-solo="local">Arrastra el estudio y corre FEAT (o fMRIPrep + FEAT) con el motor local. Los
             datos no salen del equipo.</span>
+          <span class="modo-desc" data-solo="servidor">Arrastra el estudio y el servidor corre FEAT, lo alinea al MNI y
+            muestra los resultados.</span>
           <span class="modo-ir" aria-hidden="true"><svg class="icon"><use href="#arrow"/></svg></span>
         </a>
       </li>

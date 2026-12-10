@@ -1,16 +1,18 @@
-// procesamiento.js — Página Procesamiento: habla con el motor local (engine/, FastAPI en WSL).
-// El motor escucha solo en 127.0.0.1; los datos se quedan en este equipo.
+// procesamiento.js — Página Procesamiento: habla con el motor (engine/).
+// Motor local (127.0.0.1, los datos se quedan en este equipo) o el del servidor que sirvió esta página (js/nav.js).
 //
 // Recorrido: 1 Estudio (carpeta vigilada o arrastrar) → 2 Series (cada una se procesa sola al llegar)
 // → 3 Resultados (visor, movimiento, seguimiento de la tarea, indicadores) → 4 Procesamiento completo.
 (function () {
   "use strict";
 
+  const SERVIDOR = document.documentElement.dataset.motor === "servidor";
   const MOTOR = (() => {
+    const propio = SERVIDOR ? location.origin : "http://127.0.0.1:8765";
     try {
-      return localStorage.getItem("fmri-motor-url") || "http://127.0.0.1:8765";
+      return localStorage.getItem("fmri-motor-url") || propio;
     } catch (e) {
-      return "http://127.0.0.1:8765";
+      return propio;
     }
   })();
 
@@ -51,12 +53,19 @@
   let lesion = false;
   let clockSkew = 0; // segundos: reloj del motor − reloj del navegador
 
+  let salud = {};       // última respuesta de /health (modo servidor: full, disk, max_upload_mb)
+
   // ------------------------------------------------------------------ API
+  function pedirSesion() {
+    location.href = `/login.html?volver=${encodeURIComponent(location.pathname)}`;
+  }
+
   async function api(path, opt = {}) {
     const r = await fetch(MOTOR + path, {
       ...opt,
       headers: opt.body ? { "content-type": "application/json", ...(opt.headers || {}) } : opt.headers,
     });
+    if (SERVIDOR && r.status === 401) pedirSesion();
     const text = await r.text();
     let data = null;
     try {
@@ -72,7 +81,7 @@
 
   // ------------------------------------------------------------------ motor
   // Requisitos del motor: qué hace cada uno, si es imprescindible y cómo revisarlo o arreglarlo en Ubuntu.
-  const REQUISITOS = [
+  const REQUISITOS_LOCAL = [
     { key: "feat", label: "FSL (feat)", para: "en caliente", fix: "echo $FSLDIR && which feat",
       ayuda: "FSL no está en el PATH del motor. Revisa que ~/.profile cargue FSL (guía de instalación, paso 7)." },
     { key: "bioimg", label: "dcm2niix y confounds (bioimg)", para: "en caliente", fix: "conda activate bioimg && which dcm2niix",
@@ -88,6 +97,13 @@
     { key: "license", label: "Licencia de FreeSurfer", para: "completo", fix: (t) => `ls -l ${t.license_path || "~/license.txt"}`,
       ayuda: "fMRIPrep necesita license.txt de FreeSurfer en esa ruta (guía, paso 10)." },
   ];
+  const DCM2NIIX = { key: "dcm2niix", label: "dcm2niix", para: "en caliente", fix: "./server.sh logs",
+    ayuda: "El servidor no encuentra dcm2niix en el entorno bioimg (guía Instalación en el servidor)." };
+  // En el servidor solo está el modo rápido: sin fMRIPrep, Docker, licencia ni confounds.
+  const REQUISITOS = !SERVIDOR ? REQUISITOS_LOCAL
+    : [...REQUISITOS_LOCAL.filter((r) => ["feat", "mni", "atlas"].includes(r.key))
+        .map((r) => (r.key === "feat" ? { ...r, fix: "./server.sh logs",
+          ayuda: "El servidor no encuentra FSL: revisa FMRI_FSLDIR en engine/.env." } : r)), DCM2NIIX];
   let tools = {};
 
   function renderRequisitos() {
@@ -125,7 +141,9 @@
     try {
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 3000);
-      const h = await fetch(MOTOR + "/health", { signal: ctrl.signal }).then((r) => r.json());
+      const r = await fetch(MOTOR + "/health", { signal: ctrl.signal });
+      if (SERVIDOR && r.status === 401) return pedirSesion();
+      const h = await r.json();
       clearTimeout(t);
       const was = motorOk;
       motorOk = true;
@@ -133,6 +151,8 @@
       $("motor-ok").hidden = false;
       $("motor-off").hidden = true;
       tools = h.tools || {};
+      salud = h;
+      renderDisco();
       renderRequisitos();
       if (!was) {
         loadStudies();
@@ -145,6 +165,14 @@
       $("motor-off").hidden = false;
     }
     setEnabled();
+  }
+
+  function renderDisco() {
+    const d = salud.disk;
+    if (!d) return;
+    $("motor-disco").textContent = `${num(d.free_gb, 1)} GB libres.`;
+    $("aviso-disco").hidden = !d.low;
+    $("aviso-disco-texto").textContent = `Queda poco espacio en el servidor (${num(d.free_gb, 1)} GB libres; mínimo ${num(d.min_gb, 0)} GB). Borra estudios terminados antes de subir otro.`;
   }
 
   function setEnabled() {
@@ -171,11 +199,13 @@
     return [
       { titulo: "Motor",
         estado: !motorOk ? "error" : faltan.length ? "error" : "ok",
-        falta: !motorOk ? "Inicia el motor local (start.bat o ./start.sh) y pulsa Reintentar."
-          : `Falta en el motor: ${faltan.join(", ")}. Abre cada requisito en «Motor local» para ver cómo arreglarlo.` },
+        falta: !motorOk ? SERVIDOR ? "El servidor no responde. Pulsa Reintentar."
+          : "Inicia el motor local (start.bat o ./start.sh) y pulsa Reintentar."
+          : `Falta en el motor: ${faltan.join(", ")}. Abre cada requisito en «Motor ${SERVIDOR ? "del servidor" : "local"}» para ver cómo arreglarlo.` },
       { titulo: "Series",
         estado: series.length ? (series.some((s) => s.status === "llegando") ? "curso" : "ok") : "espera",
         falta: series.some((s) => s.status === "llegando") ? "Siguen llegando archivos de syngo.via."
+          : SERVIDOR ? "Arrastra las series a la zona punteada."
           : "Escribe la carpeta de exportación de syngo.via y pulsa Vigilar, o arrastra las series." },
       { titulo: "T1",
         // Sin T1 3D no se frena nada: los mapas van directo al MNI (aproximado) y se sigue.
@@ -225,7 +255,7 @@
       const { studies } = await api("/studies");
       const ul = $("lista-estudios");
       if (!studies.length) {
-        ul.innerHTML = `<li class="hint">Todavía no hay estudios en este equipo.</li>`;
+        ul.innerHTML = `<li class="hint">Todavía no hay estudios en ${SERVIDOR ? "el servidor" : "este equipo"}.</li>`;
         return;
       }
       ul.innerHTML = studies
@@ -463,6 +493,12 @@
   async function upload(entries) {
     entries = entries.filter((e) => !/(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(e.path));
     if (!entries.length) return;
+    const tope = salud.max_upload_mb ? salud.max_upload_mb * 1e6 : Infinity;
+    const grande = entries.find((e) => e.file.size > tope);
+    if (grande) {
+      UI.toast(`Un archivo pesa ${mb(grande.file.size)} y el máximo es ${mb(tope)}. No se subió nada.`);
+      return;
+    }
     await ensureStudy();
     // Cada subida va a su propia carpeta: dos series con el mismo nombre de archivo no se pisan.
     const prefix = `subida-${Date.now()}/`;
@@ -536,6 +572,12 @@
   // ------------------------------------------------------------------ 2 · series
   const byNumber = (a, b) => (a.number || 0) - (b.number || 0) || String(a.time).localeCompare(String(b.time)) || a.id.localeCompare(b.id);
 
+  // La cola del servidor es una sola para todos: cuántos trabajos van antes que esta serie.
+  function turno(s) {
+    const q = SERVIDOR && study.live && study.live.queue.find((j) => j.series === s.id);
+    return q && q.ahead ? `: hay ${q.ahead} trabajo${q.ahead === 1 ? "" : "s"} antes` : "";
+  }
+
   function seriesState(s) {
     const r = s.result;
     if (s.status === "lista" && r && r.verdict) {
@@ -543,7 +585,7 @@
       return `<span class="sello" data-estado="${estado}">${texto}</span>`;
     }
     const [estado, texto] = ESTADO[s.status] || ["apagado", s.status];
-    const extra = s.status === "llegando" && s.nfiles ? ` · ${s.nfiles}` : "";
+    const extra = s.status === "llegando" && s.nfiles ? ` · ${s.nfiles}` : s.status === "en_cola" ? turno(s) : "";
     const msg = s.error || (["pendiente", "omitida"].includes(s.status) ? s.note : "");
     const retry = ["error", "cancelada"].includes(s.status)
       ? `<button type="button" class="btn-mini" data-reintentar="${esc(s.id)}" aria-label="Reintentar ${esc(s.id)}" title="Reintentar">${UI.icon("refresh")}</button>`
@@ -1237,7 +1279,7 @@
   function renderFull() {
     const { t1, tasks } = fullPlan();
     const hasRun = study.status && study.status !== "nuevo";
-    $("sec-completo").hidden = !tasks.length && !hasRun;
+    $("sec-completo").hidden = (SERVIDOR && !salud.full) || (!tasks.length && !hasRun);
     $("completo-resumen").textContent = tasks.length
       ? `fMRIPrep (paso 8A) → confounds → FEAT con ${t1 ? `la T1 ${t1.id}` : "la T1 (falta)"} y ${tasks.map((s) => `${s.id} ${s.code || s.description || ""}`.trim()).join(", ")}. Tarda de 1 a 2 horas.`
       : "";
@@ -1323,6 +1365,9 @@
   // Mientras se vigila una carpeta: el sello dice cuándo se revisó y se refresca el estado cada 5 s.
   setInterval(updateWatchHint, 1000);
   setInterval(() => {
-    if (motorOk && study && study.watch && study.watch.active && !document.hidden) refresh().catch(() => {});
+    const vigila = study && study.watch && study.watch.active;
+    // En el servidor, el turno en la cola depende también de los estudios de los demás.
+    const espera = SERVIDOR && study && (study.series || []).some((s) => s.status === "en_cola");
+    if (motorOk && (vigila || espera) && !document.hidden) refresh().catch(() => {});
   }, 5000);
 })();
