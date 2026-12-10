@@ -18,6 +18,8 @@ import shlex
 import subprocess
 from pathlib import Path
 
+from .config import settings
+
 
 def fsldir() -> Path:
     return Path(os.environ.get("FSLDIR", ""))
@@ -97,7 +99,7 @@ def align_direct_script(feat_dir: Path, out: Path) -> str:
 
 
 def _sh(cmd: str, timeout: int = 120) -> str:
-    r = subprocess.run(["bash", "-lc", cmd], capture_output=True, text=True, timeout=timeout)
+    r = subprocess.run(settings.bash(cmd), capture_output=True, text=True, timeout=timeout)
     return r.stdout
 
 

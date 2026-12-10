@@ -1,4 +1,7 @@
-"""Motor local de fMRI Copilot. Escucha solo en 127.0.0.1; los datos no salen del equipo.
+"""Motor de fMRI Copilot.
+
+Modo local: escucha solo en 127.0.0.1; los datos no salen del equipo.
+Modo servidor (FMRI_MODE=servidor): atiende la red, sirve también la página (docs/) y pide iniciar sesión.
 
 Servidor propio con la biblioteca estándar (web.py): rutas, CORS, Host/Origin y eventos en vivo.
 """
@@ -7,32 +10,76 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
+import sys
 import time
 from pathlib import Path, PurePosixPath
 
 from . import informe, pipeline, registro, studies, watch
-from .config import VERSION, settings
+from .auth import Auth, AuthError
+from .config import REPO_DIR, VERSION, settings
+from .estaticos import Static
 from .fsf import TASK_CODES, design_for
-from .web import App, EventStream, FileResponse, HTTPError, Request, Response
+from .web import App, EventStream, FileResponse, HTTPError, Request, Response, access_logger
 
 ALLOWED_ORIGIN_RE = r"^(https://fiatimago\.github\.io|http://localhost(:\d+)?|http://127\.0\.0\.1(:\d+)?)$"
 
-# Contra DNS rebinding: solo se atiende a quien llama al motor por su nombre local.
-app = App(ALLOWED_ORIGIN_RE, {"127.0.0.1", "localhost", "::1"})
+# Contra DNS rebinding: solo se atiende a quien llama al motor por uno de sus nombres.
+app = App(ALLOWED_ORIGIN_RE, settings.allowed_hosts)
+
+
+def configure_server() -> None:
+    """Modo servidor: sesión obligatoria, la página en el mismo origen y registro de accesos."""
+    app.hosts = settings.allowed_hosts
+    app.auth = Auth.from_settings(settings)
+    app.static = Static(REPO_DIR / "docs")
+    app.access_log = access_logger(settings.log_dir)
+
+
+def _local_mode() -> None:
+    """Para lo que solo tiene sentido en el equipo del usuario."""
+    if settings.server:
+        raise HTTPError(403, "No disponible en el servidor")
 
 
 def _which(cmd: str) -> bool:
     """¿Está el comando en el PATH de una sesión de login (donde ~/.profile carga FSL)?"""
-    return subprocess.run(["bash", "-lc", f"command -v {cmd}"], capture_output=True).returncode == 0
+    return subprocess.run(settings.bash(f"command -v {cmd}"), capture_output=True).returncode == 0
 
 
 _health_cache: dict = {}
 
 
+def _fsl_tools() -> dict:
+    return {
+        "feat": _which("feat"),
+        "templates": sorted(p.name for p in settings.fsf_dir.glob("*.fsf")),
+        # Plantillas MNI152 de FSL (alineación y fondo del visor) y atlas de etiquetas (nombres de las áreas).
+        "mni": all(p.is_file() for p in (registro.mni_path(1), registro.mni_path(2), registro.mni_mask())),
+        "atlas": all(registro.atlas_image(n).is_file() for n in registro.LABEL_ATLASES),
+    }
+
+
+def _quick_tools() -> dict:
+    """Solo lo del modo rápido: FSL y dcm2niix (sin Docker, fMRIPrep, licencia ni confounds)."""
+    dcm = subprocess.run(["bash", "-c", pipeline.bioimg("command -v dcm2niix")], capture_output=True)
+    return {**_fsl_tools(), "dcm2niix": dcm.returncode == 0}
+
+
+def _free_gb() -> float:
+    return shutil.disk_usage(settings.data_dir).free / 1e9
+
+
 def _tools() -> dict:
     if _health_cache:
         return _health_cache
+    if not settings.full_mode:
+        tools = _quick_tools()
+        if tools["feat"] and tools["dcm2niix"]:  # si falta algo, se vuelve a revisar la próxima vez
+            _health_cache.update(tools)
+        return tools
     docker_ok = subprocess.run(["docker", "info"], capture_output=True).returncode == 0
     images = ""
     if docker_ok:
@@ -41,15 +88,11 @@ def _tools() -> dict:
     dcm = subprocess.run(["bash", "-c", pipeline.bioimg("command -v dcm2niix && command -v fmri-confounds-extract")],
                          capture_output=True)
     _health_cache.update({
-        "feat": _which("feat"),
+        **_fsl_tools(),
         "bioimg": dcm.returncode == 0,
         "docker": docker_ok,
         "fmriprep": settings.fmriprep_image in images,
         "license": settings.license_path.is_file(),
-        "templates": sorted(p.name for p in settings.fsf_dir.glob("*.fsf")),
-        # Plantillas MNI152 de FSL (alineación y fondo del visor) y atlas de etiquetas (nombres de las áreas).
-        "mni": all(p.is_file() for p in (registro.mni_path(1), registro.mni_path(2), registro.mni_mask())),
-        "atlas": all(registro.atlas_image(n).is_file() for n in registro.LABEL_ATLASES),
         "fmriprep_image": settings.fmriprep_image,
         "license_path": str(settings.license_path),
     })
@@ -58,7 +101,32 @@ def _tools() -> dict:
 
 @app.get("/health")
 def health(req: Request):
-    return {"ok": True, "version": VERSION, "busy": pipeline.busy_with(), "tools": _tools()}
+    out = {"ok": True, "version": VERSION, "busy": pipeline.busy_with(), "tools": _tools()}
+    if settings.server:
+        free = _free_gb()
+        out.update(mode="servidor", full=settings.full_mode, max_upload_mb=settings.max_upload_mb,
+                   disk={"free_gb": round(free, 1), "min_gb": settings.min_free_gb, "low": free < settings.min_free_gb})
+    return out
+
+
+@app.post("/login")
+def login(req: Request):
+    if not app.auth:
+        raise HTTPError(404, "No encontrado")
+    body = req.json(limit=4096)
+    try:
+        token = app.auth.login(req.ip, str(body.get("usuario", "")), str(body.get("clave", "")))
+    except AuthError as exc:
+        raise HTTPError(exc.status, str(exc))
+    return Response(b'{"ok": true}', headers={"Set-Cookie": app.auth.cookies(token, req.headers.get("Host", ""))})
+
+
+@app.post("/logout")
+def logout(req: Request):
+    if not app.auth:
+        raise HTTPError(404, "No encontrado")
+    app.auth.logout(req.headers.get("Cookie"))
+    return Response(b'{"ok": true}', headers={"Set-Cookie": app.auth.cookies(None)})
 
 
 @app.get("/studies")
@@ -105,6 +173,11 @@ def upload_file(req: Request, sid: str, rel: str):
     """Un archivo subido desde la página, en el cuerpo crudo del PUT (rel = su ruta dentro de la subida)."""
     _get(sid)
     dest = studies.study_dir(sid) / "input" / _safe_rel(rel)
+    if settings.server:
+        if req.length > settings.max_upload_mb * 1e6:
+            raise HTTPError(413, f"El archivo pasa de {settings.max_upload_mb} MB")
+        if _free_gb() - req.length / 1e9 < settings.min_free_gb:
+            raise HTTPError(507, "No hay espacio en el servidor: borra estudios terminados")
     dest.parent.mkdir(parents=True, exist_ok=True)
     with open(dest, "wb") as fh:
         size = req.save_to(fh)
@@ -134,6 +207,7 @@ def _folder(raw: str) -> Path:
 @app.post("/studies/{sid}/watch")
 def start_watch(req: Request, sid: str):
     """Vigila la carpeta de exportación (no copia nada hasta que una serie termina de llegar)."""
+    _local_mode()
     _get(sid)
     body = req.json()
     path = _folder(str(body.get("path", "")))
@@ -179,6 +253,8 @@ def edit_series(req: Request, sid: str, series_id: str):
         raise HTTPError(422, "Falta la tarea o la plantilla")
     if s.get("kind") not in pipeline.BOLD_KINDS:
         raise HTTPError(422, "Solo las BOLD tienen tarea")
+    if s["kind"] == "bold_preproc" and not settings.full_mode:
+        raise HTTPError(422, "Las BOLD de fMRIPrep no se procesan en el servidor")
     code = (body["code"] or "") if "code" in body else (s.get("code_manual") if s.get("code_manual") is not None else s.get("code") or "")
     if code and code not in TASK_CODES:
         raise HTTPError(422, "Tarea desconocida")
@@ -273,6 +349,8 @@ def report_draft(req: Request, sid: str):
 @app.post("/studies/{sid}/full")
 def run_full(req: Request, sid: str):
     """Modo completo (fMRIPrep) con las series válidas."""
+    if not settings.full_mode:
+        raise HTTPError(403, "El procesamiento completo no está disponible en el servidor")
     meta = _get(sid)
     if meta.get("status") == "procesando" or any(j["kind"] == "full" for j in pipeline.queued_for(sid)):
         raise HTTPError(409, "El modo completo ya está en proceso")
@@ -372,17 +450,29 @@ def atlas_labels(req: Request, name: str):
         raise HTTPError(404, f"No se pudo leer el atlas: {exc}")
 
 
+def _stop(*_args) -> None:
+    raise KeyboardInterrupt
+
+
 def main() -> None:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
+    if settings.server:
+        try:
+            configure_server()
+        except ValueError as exc:
+            sys.exit(f"ERROR en engine/.env: {exc}")
+    else:
+        watch.start_thread()
+    srv = app.server(settings.host, settings.port)  # antes de la cola: si el puerto está ocupado, no arranca nada
     pipeline.start_worker()
-    watch.start_thread()
-    srv = app.server(settings.host, settings.port)
+    signal.signal(signal.SIGTERM, _stop)  # server.sh stop
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         srv.server_close()
+        pipeline.shutdown()
 
 
 if __name__ == "__main__":

@@ -39,6 +39,7 @@ _dropped: set[int] = set()
 _seq = itertools.count(1)
 _current: dict = {"sid": None, "kind": None, "series": None, "proc": None, "container": None, "cancel": False}
 _cur_lock = threading.Lock()
+_closing = threading.Event()           # el motor se está apagando
 
 
 class Cancelled(Exception):
@@ -74,7 +75,7 @@ def run_cmd(sid: str, stage: str, cmd: str, *, login: bool = False, container: s
         raise Cancelled()
     log_path = log_path or studies.study_dir(sid) / "logs" / f"{stage.replace(':', '_')}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    argv = ["bash", "-lc" if login else "-c", cmd]
+    argv = settings.bash(cmd) if login else ["bash", "-c", cmd]
     studies.emit(sid, "cmd", stage=stage, cmd=cmd)
     with open(log_path, "a", encoding="utf-8") as log:
         log.write(f"\n$ {cmd}\n")
@@ -262,11 +263,32 @@ def current_job() -> dict | None:
 
 def queued_for(sid: str) -> list[dict]:
     with _cur_lock:
-        return [{"kind": j["kind"], "series": j["series"]} for j in _jobs.values() if j["sid"] == sid]
+        # La cola es una sola para todos los estudios: `ahead` = trabajos que van antes (incluido el que corre).
+        order = sorted(_jobs, key=lambda jid: (PRIORITY[_jobs[jid]["kind"]], jid))
+        running = 1 if _current["sid"] else 0
+        return [{"kind": _jobs[jid]["kind"], "series": _jobs[jid]["series"], "ahead": i + running}
+                for i, jid in enumerate(order) if _jobs[jid]["sid"] == sid]
+
+
+def shutdown() -> None:
+    """Al apagar el motor: detiene el comando que esté corriendo (va en su propia sesión y quedaría huérfano).
+
+    La serie conserva su estado, así que al volver a iniciar se reencola sola.
+    """
+    _closing.set()
+    with _cur_lock:
+        _current["cancel"] = True
+        proc, container = _current["proc"], _current["container"]
+    _kill(proc, container)
+    if proc:
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
 
 
 def worker() -> None:
-    while True:
+    while not _closing.is_set():
         _, _, jid = _queue.get()
         with _cur_lock:
             job = _jobs.pop(jid, None)
@@ -281,9 +303,10 @@ def worker() -> None:
         try:
             HANDLERS[kind](sid, series_id, job["payload"])
         except Cancelled:
-            _mark_cancelled(sid, job)
+            if not _closing.is_set():
+                _mark_cancelled(sid, job)
         except Exception as exc:  # noqa: BLE001 — cualquier fallo se informa en la página
-            if studies.exists(sid):
+            if not _closing.is_set() and studies.exists(sid):
                 msg = str(exc) if not isinstance(exc, KeyError) else f"Error interno del motor (KeyError {exc})"
                 _mark_error(sid, job, msg)
         finally:
@@ -395,6 +418,8 @@ def do_convert(sid: str, series_id: str, _payload: dict) -> None:
     if kind in BOLD_KINDS:
         if design and design.get("error"):
             note = design["error"]
+        elif kind == "bold_preproc" and not settings.full_mode:
+            note = "Las BOLD de fMRIPrep no se procesan en el servidor"
         elif kind == "bold_preproc" and not conf:
             note = "Faltan los confounds de esta BOLD preprocesada"
         status = "pendiente" if note else "en_cola"
@@ -478,7 +503,7 @@ def run_feat(sid: str, stage: str, code: str, design: dict, bold: str, conf_txt:
 
 def zstat_stats(path: Path) -> dict:
     try:
-        r = subprocess.run(["bash", "-lc", f"fslstats {shlex.quote(str(path))} -R -V"],
+        r = subprocess.run(settings.bash(f"fslstats {shlex.quote(str(path))} -R -V"),
                            capture_output=True, text=True, timeout=60)
         vals = r.stdout.split()
         return {"z_min": float(vals[0]), "z_max": float(vals[1]), "voxels": int(float(vals[2]))}
