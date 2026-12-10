@@ -954,12 +954,13 @@
               <input type="range" id="${key}-opac" min="0.1" max="1" step="0.05" value="${st.opacity}">
               <label class="chk"><input type="checkbox" id="${key}-clus" ${st.clus ? "checked" : ""}>
                 <span>Solo clústeres significativos de FEAT <span class="hint">(z &gt; ${num(zt, 1)})</span></span></label>
-              <div class="li-caja" title="LI = (I − D) / (I + D) con los vóxeles sobre el umbral, en el MNI. +1 = todo a la izquierda.">
-                <span class="li-tit">Lateralidad (LI)</span>
+              <div class="li-caja" title="LI = (I − D) / (I + D) con los vóxeles sobre el umbral de todo el hemisferio, en el MNI. +1 = todo a la izquierda.">
+                <span class="li-tit">Lateralidad (LI) · hemisferio completo</span>
                 <strong class="li-num" id="${key}-li">—</strong>
                 <span class="hint" id="${key}-li-txt"></span>
                 <div class="li-barra"><s></s><i id="${key}-lim"></i></div>
                 <div class="li-ejes"><span>der.</span><span>izq.</span></div>
+                <span class="hint">No es específico de lenguaje: cuenta toda la activación, y la visual de ambos lados lo acerca a 0.</span>
               </div>
               <p class="visor-cursor" id="${key}-cursor" aria-live="polite"></p>
             </div>

@@ -71,7 +71,7 @@ def _task(sid: str, title: str, res: dict) -> list[str]:
     if par:
         L.append(f"   Paradigma del DICOM: {'coincide con el diseño' if par['match'] else 'NO coincide con el diseño'} "
                  f"({par['dicom_text']}).")
-    L.append(f"   Lateralidad (LI): {_li_text(_li_for(sid, res))}.")
+    L.append(f"   Lateralidad (LI de hemisferio completo): {_li_text(_li_for(sid, res))}.")
     peaks = [p for p in res.get("peaks") or [] if p.get("mni")]
     if peaks:
         L.append("   Activación (clústeres de FEAT, ubicación automática y aproximada, verificar sobre la imagen):")
@@ -99,7 +99,8 @@ def build(meta: dict) -> str:
         "volumétrica potenciada en T1. Análisis con FSL FEAT (modelo lineal general, corrección de movimiento "
         f"MCFLIRT, umbral por clúster z > {_n(z, 1)}). Corregistro a la T1 del paciente y al MNI152 (FLIRT). "
         "Ubicación de los clústeres con los atlas Harvard-Oxford, Talairach y Juelich. "
-        "Lateralidad: LI = (I − D) / (I + D) con los vóxeles de los clústeres significativos en MNI.",
+        "Lateralidad: LI = (I − D) / (I + D) con los vóxeles de los clústeres significativos "
+        "de todo el hemisferio en MNI; en tareas de lenguaje, la activación visual bilateral lo acerca a 0.",
         "",
         "HALLAZGOS",
         "Estudio morfológico: [completar]",
