@@ -50,10 +50,10 @@ rm ~/fmri-copilot/miniconda.sh
 ~/fmri-copilot/conda/bin/conda create -y -n bioimg --override-channels -c conda-forge dcm2niix
 ```
 
-`fmri-motor`, el Python del motor:
+`fmri-motor`, el Python del motor (3.12 o más nuevo):
 
 ```bash
-~/fmri-copilot/conda/bin/conda create -y -n fmri-motor --override-channels -c conda-forge python=3.11 pydicom
+~/fmri-copilot/conda/bin/conda create -y -n fmri-motor --override-channels -c conda-forge python=3.12 pydicom
 ```
 
 Comprueba los dos:
@@ -192,6 +192,7 @@ conda puede dejar una lista de entornos fuera de la carpeta, en `~/.conda/enviro
 | `server.sh start` dice que falta `FMRI_USERS` | Haz el paso 5 |
 | «Host no permitido» en el navegador | Agrega esa dirección a `FMRI_ALLOWED_HOSTS` y reinicia |
 | La página no abre desde otro PC | `server.sh status`; si está encendido, el puerto está bloqueado en la red (TI) |
+| «El motor necesita Python 3.12» | `~/fmri-copilot/conda/bin/conda install -y -n fmri-motor --override-channels -c conda-forge python=3.12 pydicom` |
 | El puerto ya lo usa otro programa | Cambia `FMRI_PORT` en `.env` |
 | «FSL (feat)» dice *falta* | Revisa `FMRI_FSLDIR`: `ls ~/fsl/etc/fslconf/fsl.sh` debe existir |
 | «dcm2niix» dice *falta* | Revisa `FMRI_CONDA_SH` y el entorno `bioimg` (paso 2) |

@@ -155,9 +155,16 @@ def test_start_servidor_usa_el_python_directo(tmp_path):
 
 
 def test_start_servidor_avisa_si_falta_pydicom(tmp_path):
-    guion(tmp_path / "py", "exit 1\n")
+    guion(tmp_path / "py", 'case "$2" in *pydicom*) exit 1;; esac\n')
     r = correr_start(tmp_path, "FMRI_MODE=servidor\nFMRI_PYTHON=~/py\n")
     assert r.returncode == 1 and "pydicom" in r.stdout
+
+
+@pytest.mark.parametrize("env", ["FMRI_MODE=servidor\nFMRI_PYTHON=~/viejo/bin/python\n", "FMRI_VENV=~/viejo\n"])
+def test_start_pide_python_312(tmp_path, env):
+    guion(tmp_path / "viejo/bin/python", 'case "$1" in -V) echo "Python 3.11.9";; -c) exit 1;; *) echo corrio;; esac\n')
+    r = correr_start(tmp_path, env)
+    assert r.returncode == 1 and "Python 3.12" in r.stdout and "3.11.9" in r.stdout and "corrio" not in r.stdout
 
 
 def test_start_local_sigue_con_su_entorno(tmp_path):
